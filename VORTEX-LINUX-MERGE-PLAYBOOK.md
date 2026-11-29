@@ -772,6 +772,8 @@ gh api repos/atabisz/Vortex/actions/workflows --jq '.workflows[] | "\(.path) \(.
 - `pr-maintenance.yml` is upstream's PR-queue housekeeping
 - `game-extension-test.yml` is a daily rerun of tests `Main` already covers on every push
 
+**It happened again by 2026-11-16**, after the §20 deletions: the last run of anything is the 2026-11-09 cron and its `sync/upstream-v2.10.1` PR checks (`action_required`). The v2.11.0-linux release push and tag (2026-11-29) started nothing, and the banner was back (read with `interceptor open https://github.com/atabisz/Vortex/actions`). **Before cutting a release, check `gh run list -L 3` has a run newer than the last push you made**; if not, the fork is paused. **Events that land while paused are dropped, not queued**, and `release-linux.yml` has no `workflow_dispatch`, so after re-enabling: push master again (or dispatch `Main`) for `latest-linux`, and re-push the release tag (`git push origin :refs/tags/<tag> && git push origin <tag>`, same signed tag object) to build the tagged release.
+
 `rebase-upstream.yml` moved from daily to weekly (Mondays 06:00 UTC). Upstream ships a few stable tags a month and the fork syncs about monthly; daily polling opened per-tag drafts (#12–#15) that sat unread until the v2.9.1 sync superseded and closed them. **After each sync, check for NEW upstream scheduled workflows** and disable or gate them before they re-trigger the pause: `grep -l "schedule:" .github/workflows/*.yml`.
 
 ### platform-guard operator direction
