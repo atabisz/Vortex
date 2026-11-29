@@ -1,6 +1,14 @@
+import { lstat } from "node:fs/promises";
 import * as path from "path";
 
-import { getErrorCode, getErrorMessageOrDefault } from "@vortex/shared";
+import {
+  FOLDER_TAG_NAME,
+  FOLDER_TAG_NAME_HIDDEN,
+  getErrorCode,
+  getErrorMessageOrDefault,
+  OLD_FOLDER_TAG_NAME,
+  VortexModStagingFolder,
+} from "@vortex/shared";
 import type { TFunction } from "i18next";
 import * as _ from "lodash";
 import type { IEntry } from "turbowalk";
@@ -25,6 +33,7 @@ import type {
   IUnavailableReason,
 } from "./types/IDeploymentMethod";
 import type BlacklistSet from "./util/BlacklistSet";
+import { deployedFileKey, deployedFilePath } from "./util/deployedFilePath";
 
 export interface IDeployment {
   [relPath: string]: IDeployedFile;
@@ -33,6 +42,31 @@ export interface IDeployment {
 // TODO: guess I need to pull this out of the linking activator as the deployment
 //   code needs to know about these files when merging archives
 export const BACKUP_TAG = ".vortex_backup";
+
+async function isAbsent(filePath: string): Promise<boolean> {
+  try {
+    await lstat(filePath);
+    return false;
+  } catch (err: unknown) {
+    if (getErrorCode(err) === "ENOENT") {
+      return true;
+    }
+    throw err;
+  }
+}
+
+/** Moves a file aside for a link, refusing when an earlier backup already holds the name. */
+async function backUpGameFile(filePath: string): Promise<void> {
+  const backupPath = filePath + BACKUP_TAG;
+  if (await isAbsent(filePath)) {
+    return;
+  }
+  if (!(await isAbsent(backupPath))) {
+    throw new Error(`"${backupPath}" already exists`);
+  }
+  // the util/fs rename keeps the busy-retry and elevated-unlock handling a locked game file needs
+  await fs.renameAsync(filePath, backupPath);
+}
 
 interface IDeploymentContext {
   previousDeployment: IDeployment;
@@ -61,16 +95,12 @@ async function mapWithConcurrency<T, R>(
  * base class for mod activators that use some form of file-based linking
  * (which is probably all of them)
  */
-abstract class LinkingActivator implements IDeploymentMethod {
-  public static OLD_TAG_NAME = "__delete_if_empty";
-  public static NEW_TAG_NAME =
-    process.platform === "win32" ? "__folder_managed_by_vortex" : ".__folder_managed_by_vortex";
+/** the folder marker this platform writes */
+const TAG_NAME = process.platform === "win32" ? FOLDER_TAG_NAME : FOLDER_TAG_NAME_HIDDEN;
 
+abstract class LinkingActivator implements IDeploymentMethod {
   private static isTagName(name: string) {
-    return (
-      path.basename(name) === LinkingActivator.OLD_TAG_NAME ||
-      path.basename(name) === LinkingActivator.NEW_TAG_NAME
-    );
+    return path.basename(name) === OLD_FOLDER_TAG_NAME || path.basename(name) === TAG_NAME;
   }
 
   public id: string;
@@ -302,7 +332,7 @@ abstract class LinkingActivator implements IDeploymentMethod {
           const gameRequiresCleanup =
             game.requiresCleanup === undefined ? game.mergeMods !== true : game.requiresCleanup;
           if (removed.length > 0 && (gameRequiresCleanup || cleanupOnDeploy)) {
-            this.postLinkPurge(dataPath, false, false, directoryCleaning).catch((err) => {
+            return this.postLinkPurge(dataPath, false, false, directoryCleaning).catch((err) => {
               if (err instanceof UserCanceled) {
                 return null;
               }
@@ -311,7 +341,8 @@ abstract class LinkingActivator implements IDeploymentMethod {
               });
             });
           }
-
+        })
+        .then(() => {
           this.mContext = undefined;
           context.onComplete();
           return Object.keys(context.previousDeployment).map(
@@ -489,16 +520,17 @@ abstract class LinkingActivator implements IDeploymentMethod {
     return mapWithConcurrency(
       activation ?? [],
       async (fileEntry) => {
-        const relDataPath = truthy(fileEntry.target)
-          ? [fileEntry.target, fileEntry.relPath].join(path.sep)
-          : fileEntry.relPath;
         // On case-sensitive filesystems (Linux ext4) the manifest may record
         // casing that differs from what ends up on disk — the deploy path
         // uses resolvePathCase when creating the link, but the manifest keeps
         // the source casing. Resolve the on-disk casing here so that statLink
         // below can find the actual file instead of spuriously reporting it
         // as externally deleted.
-        const fileDataPath = await resolvePathCase(dataPath, relDataPath, dirCache);
+        const fileDataPath = await resolvePathCase(
+          dataPath,
+          path.join(fileEntry.target || "", fileEntry.relPath),
+          dirCache,
+        );
         const fileModPath = [installPath, fileEntry.source, fileEntry.relPath].join(path.sep);
         let sourceDeleted: boolean = false;
         let destDeleted: boolean = false;
@@ -559,18 +591,21 @@ abstract class LinkingActivator implements IDeploymentMethod {
               changes.push({
                 filePath: fileEntry.relPath,
                 source: fileEntry.source,
+                target: fileEntry.target,
                 changeType: "srcdeleted",
               });
             } else if (destDeleted && !sourceDeleted) {
               changes.push({
                 filePath: fileEntry.relPath,
                 source: fileEntry.source,
+                target: fileEntry.target,
                 changeType: "deleted",
               });
             } else if (!sourceDeleted && !destDeleted && !isLink) {
               changes.push({
                 filePath: fileEntry.relPath,
                 source: fileEntry.source,
+                target: fileEntry.target,
                 sourceTime,
                 destTime,
                 changeType: "refchange",
@@ -656,7 +691,7 @@ abstract class LinkingActivator implements IDeploymentMethod {
       if (dirTags !== false) {
         log("debug", "created directory", createdPath);
         return fs.writeFileAsync(
-          path.join(createdPath, LinkingActivator.NEW_TAG_NAME),
+          path.join(createdPath, TAG_NAME),
           "This directory was created by Vortex deployment and will be removed " +
             "during purging if it's empty",
         );
@@ -682,7 +717,8 @@ abstract class LinkingActivator implements IDeploymentMethod {
     // that the same file may show up with different change types. This can cause an error
     // since the same action can not be applied
 
-    const changeMap: { [filePath: string]: IFileChange } = {};
+    // keyed by deployedFileKey
+    const changeMap: { [fileKey: string]: IFileChange } = {};
 
     // if one of the files is deleted that's the more important change, otherwise we
     // take the later one, assuming there is a chronological order to the changes
@@ -691,11 +727,9 @@ abstract class LinkingActivator implements IDeploymentMethod {
     };
 
     for (const change of input) {
-      if (
-        changeMap[change.filePath] === undefined ||
-        moreImportant(change, changeMap[change.filePath])
-      ) {
-        changeMap[change.filePath] = change;
+      const key = deployedFileKey(VortexModStagingFolder(change.source), change.filePath);
+      if (changeMap[key] === undefined || moreImportant(change, changeMap[key])) {
+        changeMap[key] = change;
       }
     }
 
@@ -810,7 +844,7 @@ abstract class LinkingActivator implements IDeploymentMethod {
           .then((link) =>
             link
               ? Promise.resolve(undefined) // don't re-create link that's already correct
-              : fs.renameAsync(fullOutputPath, fullOutputPath + BACKUP_TAG),
+              : backUpGameFile(fullOutputPath),
           )
           .catch((err: unknown) =>
             getErrorCode(err) === "ENOENT"
@@ -937,9 +971,9 @@ abstract class LinkingActivator implements IDeploymentMethod {
       .then(() =>
         empty && doRemove
           ? fs
-              .statAsync(path.join(baseDir, LinkingActivator.NEW_TAG_NAME))
-              .then(() => fs.unlinkAsync(path.join(baseDir, LinkingActivator.NEW_TAG_NAME)))
-              .catch(() => fs.unlinkAsync(path.join(baseDir, LinkingActivator.OLD_TAG_NAME)))
+              .statAsync(path.join(baseDir, TAG_NAME))
+              .then(() => fs.unlinkAsync(path.join(baseDir, TAG_NAME)))
+              .catch(() => fs.unlinkAsync(path.join(baseDir, OLD_FOLDER_TAG_NAME)))
               .catch((err: unknown) => {
                 const code = getErrorCode(err);
                 if (code === "ENOENT") {

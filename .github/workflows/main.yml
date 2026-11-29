@@ -15,6 +15,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  # paths-filter lists PR files via the API
+  pull-requests: read
+
 env:
   # Fork: bounds the nx task cache that "Cache nx tasks" carries between runs.
   NX_MAX_CACHE_SIZE: 1GB
@@ -38,8 +43,6 @@ jobs:
               - "!**.md"
               - "!docs/**"
               - "!locales/**"
-              - "!.devcontainer/**"
-              - "!docker/**"
               - "!flatpak/**"
               - "!*.nix"
               - "!flake.*"

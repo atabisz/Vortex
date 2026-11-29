@@ -10,6 +10,18 @@ vi.mock("winapi-bindings", () => ({
   },
 }));
 
+// Upstream (v2.11) measures free space with fs.statfsSync instead of winapi
+const { mockStatfsSync } = vi.hoisted(() => ({
+  mockStatfsSync: vi.fn(() => ({ bavail: 100 * 1024 * 1024, bsize: 1024 })),
+}));
+vi.mock("fs", async (importOriginal) => {
+  const mocked = {
+    ...(await importOriginal<typeof import("fs")>()),
+    statfsSync: mockStatfsSync,
+  };
+  return { ...mocked, default: mocked };
+});
+
 // Mock modules that todos.tsx transitively needs
 vi.mock("../../actions/session", () => ({
   setSettingsPage: vi.fn(),
@@ -74,22 +86,19 @@ describe("todos platform guards", () => {
 
     const result = dlTodo.condition!({ dlPath: "/home/user/downloads" });
     expect(result).toBe(true);
-    expect(winapi.GetDiskFreeSpaceEx).not.toHaveBeenCalled();
+    expect(mockStatfsSync).not.toHaveBeenCalled();
   });
 
-  it("minDiskSpace calls winapi.GetDiskFreeSpaceEx on win32", () => {
+  it("minDiskSpace measures free space with statfsSync on win32", () => {
     setPlatform("win32");
     const todoList = todos(mockApi);
     const dlTodo = todoList.find((t) => t.id === "download-location")!;
     expect(dlTodo.condition).toBeDefined();
 
-    // freeToCaller is 100 GB — below 200 GB threshold → condition returns true
-    vi.mocked(winapi.GetDiskFreeSpaceEx).mockReturnValue({
-      freeToCaller: 100 * 1024 * 1024 * 1024,
-    } as any);
+    // 100 GB free — below the 200 GB threshold, so the condition holds
     const result = dlTodo.condition!({ dlPath: "C:\\Downloads" });
-    expect(winapi.GetDiskFreeSpaceEx).toHaveBeenCalledWith("C:\\Downloads");
-    expect(typeof result).toBe("boolean");
+    expect(mockStatfsSync).toHaveBeenCalledWith("C:\\Downloads");
+    expect(result).toBe(true);
   });
 
   // --- download-location value ---

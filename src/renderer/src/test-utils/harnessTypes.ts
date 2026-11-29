@@ -4,6 +4,7 @@
  * in each other's runtime code.
  */
 import type NexusT from "@nexusmods/nexus-api";
+import type { VortexProfileId } from "@vortex/shared";
 import type { WireDownloadCheckpoint } from "@vortex/shared/ipc";
 import type { LootAsync } from "loot";
 import type { Mock } from "vitest";
@@ -12,7 +13,11 @@ import type { MixpanelEvent } from "../extensions/analytics/mixpanel/MixpanelEve
 import type { ICollectionMod } from "../extensions/collections/types/ICollection";
 import type InstallDriver from "../extensions/collections/util/InstallDriver";
 import type { IDownload } from "../extensions/download_management/types/IDownload";
-import type UpdateSet from "../extensions/file_based_loadorder/UpdateSet";
+import type {
+  ILoadOrderGameInfo,
+  IRegisteredLoadOrder,
+  LoadOrder,
+} from "../extensions/file_based_loadorder/types/types";
 import type LootInterface from "../extensions/gamebryo_plugin_management/autosort";
 import type {
   IPlugin,
@@ -26,6 +31,11 @@ import type { HealthCheckRegistry } from "../extensions/health_check/core/Health
 import type { IHistoryEvent } from "../extensions/history_management/types";
 import type InstallContext from "../extensions/mod_management/InstallContext";
 import type InstallManager from "../extensions/mod_management/InstallManager";
+import type { IActiveInstallation } from "../extensions/mod_management/InstallManager";
+import type {
+  IDeployedFile,
+  IDeploymentMethod,
+} from "../extensions/mod_management/types/IDeploymentMethod";
 import type { IMod, IModRule } from "../extensions/mod_management/types/IMod";
 import type { InstallPhaseTracker } from "../extensions/mod_management/util/InstallPhaseTracker";
 import type { IValidateKeyDataV2 } from "../extensions/nexus_integration/types/IValidateKeyData";
@@ -79,12 +89,19 @@ export interface IApiHarness {
   dispatched: ITrackedAction[];
   // emit a global event (runs any registered on/onAsync listeners synchronously)
   emit: (event: string, ...args: unknown[]) => void;
+  // emit a global event and await what its listeners return, as production emitAndAwait does
+  emitAndAwait: (event: string, ...args: unknown[]) => Promise<void>;
   // read the live fake state
   getState: () => IState;
   // mutate the state mid-test (to model churn between events)
   setState: (mutate: (draft: IState) => void) => void;
   // configure what the next showDialog call resolves to
   setNextDialog: (result: IDialogResult) => void;
+  // put a modal dialog in the state's dialog queue (state.session.notifications.dialogs), as an
+  // open prompt would be. showDialog itself resolves at once and never touches the state.
+  openModalDialog: (id?: string) => void;
+  // set the FOMOD installer dialog's active instance (state.session.fomod); null closes it
+  setFomodDialog: (activeInstanceId: string | null) => void;
   // showDialog calls, recorded in order
   dialogCalls: Array<{ type: DialogType; title: string }>;
   // showErrorNotification calls, recorded in order. allowReport matters: a false here is what
@@ -92,6 +109,8 @@ export interface IApiHarness {
   errorNotifications: Array<{ title: string; message: unknown; allowReport: boolean | undefined }>;
   // sendNotification calls, recorded in order (full notification, so ids/actions are assertable)
   notifications: INotification[];
+  // dismissNotification calls, the notification ids in order
+  dismissedNotifications: string[];
   // ext.addToHistory calls, recorded in order
   historyEntries: Array<{ stack: string; entry: IHistoryEvent }>;
   // ext.showHistory calls, recorded in order
@@ -120,6 +139,24 @@ export interface IGameHarnessOpts {
   // the game's discovered install folder (state.settings.gameMode.discovered[gameId].path);
   // undiscovered unless set
   gamePath?: string;
+  // this Vortex instance's id (state.app.instanceId), which deployment manifests record
+  instanceId?: string;
+  // the game's configured deployment method (state.settings.mods.activator); none unless set
+  activatorId?: string;
+  // the game is only a stub: getGame finds it, but no game extension registered it
+  stub?: boolean;
+}
+
+export interface IDeployedGameHarness extends IGameHarness {
+  // writes a file into the default mod type's deploy target and returns its manifest entry
+  deployFile: (relPath: string, target?: string) => Promise<IDeployedFile>;
+  // saves the default mod type's manifest as written by the given deployment method
+  saveManifest: (files: IDeployedFile[], methodId: string) => PromiseLike<unknown>;
+  // installs and deploys one plugin per mod over the saved manifest
+  deployMods: (method: IDeploymentMethod, modIds: string[]) => Promise<void>;
+  // the relPaths the default mod type's manifest lists
+  recordedFiles: () => Promise<string[]>;
+  isDeployed: (file: IDeployedFile) => boolean;
 }
 
 export interface IGameHarness extends IApiHarness {
@@ -130,14 +167,13 @@ export interface IGameHarness extends IApiHarness {
 }
 
 /** What a file-based load order test arranges. */
-export interface IFbloHarnessOpts extends IGameHarnessOpts {
-  // whether a game uses FBLO, as UpdateSet asks (defaults to always true)
-  isFBLO?: (gameId: string) => boolean;
-}
+export type IFbloHarnessOpts = IGameHarnessOpts;
 
 export interface IFbloHarness extends IGameHarness {
-  // an UpdateSet constructed against the fake api
-  updateSet: UpdateSet;
+  // register a load order for the harness game, as a game extension's registerLoadOrder does
+  registerLoadOrder: (overrides?: Partial<ILoadOrderGameInfo>) => IRegisteredLoadOrder;
+  // the active profile's load order with that id (its primary when omitted), read back from state
+  loadOrder: (loadOrderId?: string) => LoadOrder;
 }
 
 /** What a gamebryo plugin-management test arranges. */
@@ -166,7 +202,10 @@ type DrivenLoot = Pick<
 >;
 
 /** A controllable stand-in for a LootAsync instance: every member autosort drives as a mock. */
-export type IFakeLoot = { [K in keyof DrivenLoot]: Mock<DrivenLoot[K]> };
+export type IFakeLoot = { [K in keyof DrivenLoot]: Mock<DrivenLoot[K]> } & Pick<
+  LootAsync,
+  "strayConnections"
+>;
 
 /** The plugin persistor's file lifecycle as a controllable fake: every call a mock. */
 export type IFakePersistor = {
@@ -300,6 +339,13 @@ export interface IManagerInternals {
     recommended: boolean,
     silent: boolean,
   ) => Promise<unknown[]>;
+  updateRules: (
+    api: unknown,
+    gameId: string,
+    sourceModId: string,
+    dependencies: unknown[],
+    recommended: boolean,
+  ) => Promise<void>;
   withInstructions: (
     api: unknown,
     sourceName: string,
@@ -324,6 +370,10 @@ export interface IManagerInternals {
   mPendingInstalls: Map<string, unknown>;
   // the per-collection cancel callback the completion poll checks, keyed by collection mod id
   mDependencyInstalls: Record<string, () => void>;
+  // running installs, keyed by `${sourceModId}:${downloadId}` (`undefined:<id>` outside a collection)
+  mActiveInstalls: Map<string, IActiveInstallation>;
+  // the install a queued dependency runs; stubbed to model its outcome
+  installModAsync: (...args: unknown[]) => Promise<string>;
 }
 
 /** What a profile switch test arranges. */
@@ -340,11 +390,15 @@ export interface IProfileSwitchOpts {
   gameSettings?: Record<string, string>;
   // the settings file saved in each profile, keyed by profileId
   savedSettings?: Record<string, string>;
+  // the error a profile's deployment fails with, keyed by profileId
+  failingDeploys?: Record<VortexProfileId, Error>;
 }
 
 export interface IProfileSwitchHarness extends IApiHarness {
   // switch the way the UI does (SET_NEXT_PROFILE) and resolve once the profile is active
   switchTo: (profileId: string) => Promise<void>;
+  // resolves on the next profile-did-change, for switches a test triggers some other way
+  profileChanged: () => Promise<void>;
   // the profiles deployed since the harness was built, in order
   deployed: string[];
   // the game's live settings file, which a deploy of profile X rewrites to "deployed:X"

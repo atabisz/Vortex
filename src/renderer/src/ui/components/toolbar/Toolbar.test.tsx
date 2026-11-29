@@ -46,7 +46,10 @@ const makeStore = (toolbars: IToolbarStates) => {
 };
 
 const makeActions = (count: number): IToolbarAction[] =>
-  Array.from({ length: count }, (_, i) => ({ label: `Action ${i + 1}`, iconPath: "mdi-test" }));
+  Array.from({ length: count }, (_, i) => ({
+    label: `Action ${i + 1}`,
+    icon: { path: "mdi-test" },
+  }));
 
 /**
  * The kebab is found by test id, not by its name: that name is translated, and
@@ -179,9 +182,16 @@ describe("ToolbarGroup", () => {
     });
 
     it("renders an icon-only button (label as aria-label, not visible text)", () => {
-      render(<ToolbarGroup actions={[{ label: "Refresh", iconPath: "mdi-test" }]} />);
+      render(<ToolbarGroup actions={[{ label: "Refresh", icon: { path: "mdi-test" } }]} />);
       expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
       expect(screen.queryByText("Refresh")).not.toBeInTheDocument();
+    });
+
+    it("draws an action's symbol as the button's icon", () => {
+      render(<ToolbarGroup actions={[{ label: "Refresh", icon: "refresh" }]} />);
+      expect(
+        screen.getByRole("button", { name: "Refresh" }).querySelector("[data-symbol]"),
+      ).toHaveAttribute("data-symbol", "refresh");
     });
 
     it("renders visible label text when showLabel is set", () => {
@@ -190,12 +200,28 @@ describe("ToolbarGroup", () => {
     });
 
     it("defaults actions to the neutral brand", () => {
-      render(<ToolbarGroup actions={[{ label: "Plain", iconPath: "mdi-test" }]} />);
+      render(<ToolbarGroup actions={[{ label: "Plain", icon: { path: "mdi-test" } }]} />);
       expect(screen.getByRole("button", { name: "Plain" })).toHaveClass("nxm-button-neutral");
     });
 
+    it("marks an action's button with a pip when asked, as for a filter that's on", () => {
+      render(
+        <ToolbarGroup
+          actions={[
+            { label: "Filter", icon: { path: "mdi-test" }, hasPip: true },
+            { label: "Plain", icon: { path: "mdi-test" } },
+          ]}
+        />,
+      );
+
+      expect(screen.getByRole("button", { name: "Filter" })).toHaveClass("nxm-button-pip");
+      expect(screen.getByRole("button", { name: "Plain" })).not.toHaveClass("nxm-button-pip");
+    });
+
     it("applies a custom brand", () => {
-      render(<ToolbarGroup actions={[{ label: "Info", iconPath: "mdi-test", brand: "info" }]} />);
+      render(
+        <ToolbarGroup actions={[{ label: "Info", icon: { path: "mdi-test" }, brand: "info" }]} />,
+      );
       expect(screen.getByRole("button", { name: "Info" })).toHaveClass("nxm-button-info");
     });
 
@@ -208,7 +234,7 @@ describe("ToolbarGroup", () => {
   describe("interactions", () => {
     it("calls an action's onClick when its button is clicked", async () => {
       const onClick = vi.fn();
-      render(<ToolbarGroup actions={[{ label: "Go", iconPath: "mdi-test", onClick }]} />);
+      render(<ToolbarGroup actions={[{ label: "Go", icon: { path: "mdi-test" }, onClick }]} />);
       await userEvent.click(screen.getByRole("button", { name: "Go" }));
       expect(onClick).toHaveBeenCalledOnce();
     });
@@ -217,7 +243,7 @@ describe("ToolbarGroup", () => {
       const onClick = vi.fn();
       render(
         <ToolbarGroup
-          actions={[{ label: "Nope", iconPath: "mdi-test", onClick, disabled: true }]}
+          actions={[{ label: "Nope", icon: { path: "mdi-test" }, onClick, disabled: true }]}
         />,
       );
       const button = screen.getByRole("button", { name: "Nope" });
@@ -254,7 +280,10 @@ describe("ToolbarGroup", () => {
 
     it("calls an overflowed action's onClick from the menu, then dismisses it", async () => {
       const onClick = vi.fn();
-      const actions = [...makeActions(7), { label: "Overflowed", iconPath: "mdi-test", onClick }];
+      const actions = [
+        ...makeActions(7),
+        { label: "Overflowed", icon: { path: "mdi-test" }, onClick },
+      ];
       render(<ToolbarGroup actions={actions} maxVisible={7} />);
       await userEvent.click(getKebab());
       await userEvent.click(screen.getByText("Overflowed"));
@@ -292,10 +321,55 @@ describe("ToolbarGroup", () => {
     });
   });
 
+  it("draws an action's icon element on its button, in place of a path", () => {
+    render(
+      <ToolbarGroup
+        actions={[{ label: "Open on Nexus Mods", icon: <svg data-testid="logo" /> }]}
+      />,
+    );
+
+    expect(
+      within(screen.getByRole("button", { name: "Open on Nexus Mods" })).getByTestId("logo"),
+    ).toBeInTheDocument();
+  });
+
+  describe("content before the overflow menu", () => {
+    const slot = <button type="button">Slot</button>;
+
+    it("sits after the actions and before the overflow menu", () => {
+      stubLayout(1000);
+      render(
+        <Toolbar>
+          <ToolbarGroup actions={makeActions(2)} beforeOverflow={slot} maxVisible={2} />
+        </Toolbar>,
+      );
+
+      const group = document.querySelector(".nxm-toolbar-group") as HTMLElement;
+      const names = within(group)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label") ?? button.textContent);
+      expect(names.slice(0, 3)).toEqual(["Action 1", "Action 2", "Slot"]);
+    });
+
+    it("always shows, taking its room before the actions", () => {
+      stubLayout(100);
+      render(
+        <Toolbar>
+          <ToolbarGroup actions={makeActions(4)} beforeOverflow={slot} />
+        </Toolbar>,
+      );
+
+      // 100px holds three 28px controls: the slot, the kebab, and one action.
+      expect(actionButtons().filter((button) => button.textContent !== "Slot")).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Slot" })).toBeInTheDocument();
+      expect(getKebab()).toBeInTheDocument();
+    });
+  });
+
   describe("panel actions", () => {
     const panelAction: IToolbarAction = {
       label: "Display options",
-      iconPath: "mdi-test",
+      icon: { path: "mdi-test" },
       panel: ({ close }) => (
         <>
           <span>Panel content</span>
@@ -420,7 +494,9 @@ describe("ToolbarGroup", () => {
     };
 
     it("shows a tooltip with the label when a visible control is hovered", async () => {
-      render(<ToolbarGroup actions={[{ label: "Update extensions", iconPath: "mdi-test" }]} />);
+      render(
+        <ToolbarGroup actions={[{ label: "Update extensions", icon: { path: "mdi-test" } }]} />,
+      );
 
       expect(getTooltip()).not.toBeInTheDocument();
 
@@ -430,7 +506,7 @@ describe("ToolbarGroup", () => {
     });
 
     it("hides the tooltip again once the pointer leaves", async () => {
-      render(<ToolbarGroup actions={[{ label: "Refresh", iconPath: "mdi-test" }]} />);
+      render(<ToolbarGroup actions={[{ label: "Refresh", icon: { path: "mdi-test" } }]} />);
       const button = screen.getByRole("button", { name: "Refresh" });
 
       await userEvent.hover(button);
@@ -451,7 +527,9 @@ describe("ToolbarGroup", () => {
 
     it("gives a showLabel action no tooltip repeating its visible text", async () => {
       render(
-        <ToolbarGroup actions={[{ label: "1 selected", iconPath: "mdi-test", showLabel: true }]} />,
+        <ToolbarGroup
+          actions={[{ label: "1 selected", icon: { path: "mdi-test" }, showLabel: true }]}
+        />,
       );
 
       await userEvent.hover(screen.getByRole("button", { name: "1 selected" }));
@@ -460,7 +538,7 @@ describe("ToolbarGroup", () => {
     });
 
     it("keeps one accessible name per control, not a name plus a duplicate", async () => {
-      render(<ToolbarGroup actions={[{ label: "Refresh", iconPath: "mdi-test" }]} />);
+      render(<ToolbarGroup actions={[{ label: "Refresh", icon: { path: "mdi-test" } }]} />);
       const button = screen.getByRole("button", { name: "Refresh" });
 
       // Icon-only, so the name comes from aria-label and nothing else.
@@ -577,7 +655,7 @@ describe("ToolbarGroup", () => {
     const pinnable = (specs: Array<[label: string, pinned: boolean]>): IToolbarAction[] =>
       specs.map(([label, pinned]) => ({
         id: label.toLowerCase().replace(/ /g, "-"),
-        iconPath: "mdi-test",
+        icon: { path: "mdi-test" },
         label,
         pinned,
       }));
@@ -587,18 +665,24 @@ describe("ToolbarGroup", () => {
       decisions = {},
       width = 1000,
       tracking,
+      pinTarget,
     }: {
       actions: IToolbarAction[];
       decisions?: { [actionId: string]: boolean };
       width?: number;
       tracking?: Partial<IToolbarAnalytics>;
+      pinTarget?: "toolbar" | "row";
     }) => {
       stubLayout(width);
       const store = makeStore({ mods: { pinned: decisions } });
 
       render(
         <Provider store={store as never}>
-          <Toolbar pinningId="mods" tracking={tracking && { ...silentTracking(), ...tracking }}>
+          <Toolbar
+            pinTarget={pinTarget}
+            pinningId="mods"
+            tracking={tracking && { ...silentTracking(), ...tracking }}
+          >
             <ToolbarGroup actions={actions} />
           </Toolbar>
         </Provider>,
@@ -647,6 +731,52 @@ describe("ToolbarGroup", () => {
     const queryResetLink = () => screen.queryByRole("button", { name: "Reset pins to default" });
 
     const resetLink = () => screen.getByRole("button", { name: "Reset pins to default" });
+
+    it("divides its menu between each run of actions in a section", async () => {
+      const [first, second, third, fourth] = pinnable([
+        ["Reinstall", false],
+        ["Remove", false],
+        ["Open archive", false],
+        ["Generate report", false],
+      ]);
+      renderToolbar({
+        actions: [
+          { ...first, section: "manage" },
+          { ...second, section: "manage" },
+          { ...third, section: "open" },
+          { ...fourth, section: "maintenance" },
+        ],
+      });
+      await openMenu();
+
+      const menu = screen.getByRole("menu");
+      const layout = Array.from(menu.querySelectorAll('[role="menuitem"], [role="separator"]')).map(
+        (node) => (node.getAttribute("role") === "separator" ? "---" : node.textContent?.trim()),
+      );
+      expect(layout).toEqual([
+        "Reinstall",
+        "Remove",
+        "---",
+        "Open archive",
+        "---",
+        "Generate report",
+      ]);
+    });
+
+    // `t` returns the key here, so these read the wording each target asks for.
+    it("says a pin puts an action on the toolbar", async () => {
+      renderToolbar({ actions: pinnable([["Deploy", false]]) });
+      await openMenu();
+
+      expect(pinOf("Deploy")).toHaveAttribute("aria-label", "Pin {{name}} to the toolbar");
+    });
+
+    it("says a pin puts an action on the row, for a table row's actions", async () => {
+      renderToolbar({ actions: pinnable([["Deploy", true]]), pinTarget: "row" });
+      await openMenu();
+
+      expect(pinOf("Deploy")).toHaveAttribute("aria-label", "Unpin {{name}} from the row");
+    });
 
     it("puts the pinned actions on the bar, and every action in the menu", async () => {
       renderToolbar({
@@ -743,7 +873,10 @@ describe("ToolbarGroup", () => {
       // Without an id there is nothing to key a decision on, so the action stays on
       // the bar rather than being offered a toggle that would do nothing.
       renderToolbar({
-        actions: [{ iconPath: "mdi-test", label: "Nameless" }, ...pinnable([["Deploy", true]])],
+        actions: [
+          { icon: { path: "mdi-test" }, label: "Nameless" },
+          ...pinnable([["Deploy", true]]),
+        ],
       });
 
       expect(barLabels()).toEqual(["Nameless", "Deploy"]);
@@ -935,6 +1068,21 @@ describe("click tracking", () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
+  it("reports an action's own properties with its click", async () => {
+    const onActionClick = vi.fn();
+    trackedToolbar(
+      [{ label: "Beta", id: "beta", trackingProperties: { view: "beta" }, onClick: vi.fn() }],
+      onActionClick,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Beta" }));
+
+    expect(onActionClick).toHaveBeenCalledWith(
+      { id: "beta", extension: undefined, properties: { view: "beta" } },
+      "bar",
+    );
+  });
+
   it("reports an overflowed action against the overflow, not the bar", async () => {
     const onActionClick = vi.fn();
     const onClick = vi.fn();
@@ -1044,28 +1192,75 @@ describe("click tracking", () => {
   });
 });
 
-describe("ToolbarGroup descriptions", () => {
-  it("titles a described action's tooltip, with what it means under it", async () => {
-    render(
+describe("ToolbarGroup toggles", () => {
+  /** An action that toggles, saying what pressing it does next, as the beta table's does. */
+  const Toggle = () => {
+    const [on, setOn] = React.useState(false);
+
+    return (
       <ToolbarGroup
         actions={[
           {
-            label: "Manual apply",
-            description: "Apply mods, even when no changes are detected.",
-            iconPath: "mdi-test",
-            onClick: () => undefined,
+            id: "toggle",
+            label: on ? "Turn off" : "Turn on",
+            description: on ? "Back to how it was." : "Try it out.",
+            icon: { path: "mdi-test" },
+            active: on,
+            onClick: () => setOn(!on),
           },
         ]}
-      />,
+      />
     );
-    const button = screen.getByRole("button", { name: "Manual apply" });
+  };
 
-    expect(button).toHaveAccessibleDescription("Apply mods, even when no changes are detected.");
+  it("shows an active action's button as on", async () => {
+    render(<Toggle />);
+    const button = screen.getByRole("button", { name: "Turn on" });
+
+    expect(button).not.toHaveClass("nxm-button-active");
+
+    await userEvent.click(button);
+
+    expect(screen.getByRole("button", { name: "Turn off" })).toHaveClass("nxm-button-active");
+  });
+
+  it("keeps the button, and focus on it, as its label changes", async () => {
+    render(<Toggle />);
+    const button = screen.getByRole("button", { name: "Turn on" });
+
+    await userEvent.click(button);
+
+    expect(screen.getByRole("button", { name: "Turn off" })).toBe(button);
+    expect(button).toHaveFocus();
+  });
+
+  it("titles a described action's tooltip, with what it means under it", async () => {
+    render(<Toggle />);
+    const button = screen.getByRole("button", { name: "Turn on" });
+
+    expect(button).toHaveAccessibleDescription("Try it out.");
 
     await userEvent.hover(button);
 
     const tooltip = await screen.findByRole("tooltip");
-    expect(within(tooltip).getByText("Manual apply")).toHaveClass("font-semibold");
-    expect(tooltip).toHaveTextContent("Apply mods, even when no changes are detected.");
+    expect(within(tooltip).getByText("Turn on")).toHaveClass("font-semibold");
+    expect(tooltip).toHaveTextContent("Try it out.");
+  });
+
+  it("shows an active action's row in the overflow menu as on", async () => {
+    render(
+      <ToolbarGroup
+        actions={[
+          ...makeActions(7),
+          { label: "Turn off", icon: { path: "mdi-test" }, active: true, onClick: () => undefined },
+        ]}
+        maxVisible={7}
+      />,
+    );
+    await userEvent.click(getKebab());
+
+    expect(screen.getByRole("menuitem", { name: "Turn off" })).toHaveClass(
+      "nxm-dropdown-item-active",
+    );
   });
 });

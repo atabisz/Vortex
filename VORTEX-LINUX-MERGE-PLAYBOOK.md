@@ -174,7 +174,7 @@ Expect three things:
 
 If upstream touches `StarterInfo.ts`'s tool-launch flow (which it does regularly), the Proton branch can silently disappear.
 
-Upstream now ships Linux Proton work of its own in `src/renderer/src/util/linux/proton.ts`, so that file conflicts too. `buildProtonEnvironment(compatDataPath, steamPath, appId?, existingEnv?)` must keep the fork's `appId` parameter (sets `SteamAppId`/`SteamGameId`, see "Proton game launching" below) **and** upstream's Steam overlay `LD_PRELOAD` (`ubuntu12_32`/`ubuntu12_64` `gameoverlayrenderer.so`, upstream `029cf5d14`). The fork's parameter sits third, so an upstream caller passing `existingEnv` as the third argument would land it in `appId` — check `git grep "buildProtonEnvironment("` after every sync. Smoke probes all three env keys.
+Upstream now ships Linux Proton work of its own in `src/renderer/src/util/linux/proton.ts`, so that file conflicts too. `buildProtonEnvironment(compatDataPath, steamPath, appId?, existingEnv?)` must keep the fork's `appId` parameter (sets `SteamAppId`/`SteamGameId`, see "Proton game launching" below) **and** upstream's Steam overlay `LD_PRELOAD` (`ubuntu12_32`/`ubuntu12_64` `gameoverlayrenderer.so`, upstream `029cf5d14`). The fork's parameter sits third, so an upstream caller passing `existingEnv` as the third argument would land it in `appId` — check `git grep "buildProtonEnvironment("` after every sync. Smoke probes all three env keys. **This fired in the v2.11.0 sync:** upstream's rewritten `Steam.ts` `runToolWithProton` calls `buildProtonEnvironment(compatDataPath, steamPath, options.env)`, and it typechecks: `options` is typed `any`, so `options.env` is accepted as `appId?: string`. Typecheck cannot catch this one. Smoke now probes the call shape in `Steam.ts` too.
 
 ### 9. Steam library path resolution reads ALL roots
 
@@ -183,6 +183,8 @@ grep -n "findAllLinuxSteamPaths\|steamRoots" src/renderer/src/util/Steam.ts
 ```
 
 `resolveSteamPaths()` must call `findAllLinuxSteamPaths()` and read `libraryfolders.vdf` from every Steam root (not just `basePath`). Without this, secondary libraries are missed when the detected `basePath` isn't the real installation (e.g. `~/.local/share/Steam` found before `~/.steam/debian-installation`).
+
+**v2.11.0 rewrote `Steam.ts`** (async/await, no bluebird, `window.api.fs` + `QualifiedPath`, appmanifests parsed with `@nexusmods/steam-kv-parser`, `ISteamEntry.manifestData` replaced by a zod-validated `installData`). The fork's four deltas were re-ported onto upstream's file rather than resolved hunk by hunk: the per-root read is now `readLibraryFolders(root, steamPaths)`, the Linux appid dedupe sits at the end of `parseManifests()`, `oslist` comes from `manifestLeaf(appState, "oslist")` instead of `manifestData.AppState.oslist`, and `runToolWithProton` passes `gameEntry.appid` (§8). `Steam.test.ts` was rewritten upstream around `installInMemoryFS` + `ChaosFS`; the fork's Linux `describe` is re-ported onto those fixtures and upstream's suite is pinned to `win32` (it reuses appid 42 across libraries and expects a non-ENOENT error to propagate, both of which the fork's Linux path deliberately changes). Mutation-checked: disabling the dedupe turns the Linux test red.
 
 ### 10. loot on Linux comes from upstream's node-loot (since v2.9.1)
 
@@ -205,6 +207,16 @@ Up to v2.7.1 the fork carried all of Linux loot itself. `scripts/postinstall-lib
 Upstream's `src/main/copy-assets.mjs` copies `libloot.so.0` next to `node-loot.node` in `assets/loot/build/Release/`, where the `$ORIGIN` rpath finds it in the packaged app. `prepare-dist-package.mjs`'s `prepareLinux()` now asserts both files exist, mirroring upstream's Windows assertion.
 
 **If a future node-loot bump regresses Linux** (missing `libloot.so.0`, `undefined symbol` at dlopen, `EACCES` on a `\\?\pipe` path), the old fork machinery is recoverable from `sync-v2.9.1/master-pre-merge`: `git show sync-v2.9.1/master-pre-merge:scripts/postinstall-libloot.cjs`, `…:patches/loot@6.2.3.patch`. Don't restore it wholesale; port only the hunk the new version lacks. The "patch keyed on VERSION" lesson in the native-addon section still applies to any patch reintroduced.
+
+**Every node-loot bump: check the new sha before taking it.** v2.11.0 moved loot `44306bd` (7.0.1) → `fd1ccf1` (7.0.2, "Keep only one connection active"). One-call check that the Linux pieces are still there:
+
+```bash
+SHA=<new sha>
+gh api "repos/Nexus-Mods/node-loot/contents/binding.gyp?ref=$SHA" --jq .content | base64 -d | grep -n "OS=='linux'\|libloot.so.0\|ORIGIN"
+gh api "repos/Nexus-Mods/node-loot/contents/loot_api?ref=$SHA" --jq '.[].name' | grep libloot.so.0
+```
+
+**The v2.9.1 retirement missed one call site.** `autosort.ts`'s loot `fork()` env still set `LD_PRELOAD=<modulePath>/libloot_wstring_stub.so` on Linux, a file nothing has built since v2.9.1, so every loot worker start asked ld.so to preload a missing object (glibc logs and ignores it). Removed in the v2.11.0 sync; `LD_LIBRARY_PATH` next to it is kept (harmless, and it backs up the `$ORIGIN` rpath). Smoke §10 is now a negative gate on `libloot_wstring_stub` anywhere in `src/`.
 
 > Build-time invariant: verified by `scripts/verify-addons.cjs` (CI step "Verify native addons load") and the AppImage smoke launch, not `scripts/linux-smoke.sh`, because smoke runs before `pnpm install`.
 
@@ -392,7 +404,7 @@ The fork's `main.yml`, `release-linux.yml` and `e2e.yml` hard-coded Electron `39
 bash scripts/linux-smoke.sh | grep -A1 "§20"
 ```
 
-Deleted 2026-10-28 because they do nothing on the fork, and several fire on the fork's own releases: `nightly`, `signing-test`, `package`, `upload-release-to-r2`, `publish-vortex-api`, `winget-release`, `linear-release`, `annotate-mixpanel-release`, `fingerprint-fixed`, `fingerprint-released`, `fingerprint-resolve`, `cherry-pick`, `pr-maintenance`, `review-extension-issue-created`, `game-extension-test`. Kept: `main`, `format`, `actions-check`, `e2e` (upstream's, fork-customised) and the fork's own `release-linux`, `rebase-upstream`, `test-pkgbuild`, `update-api-tag`.
+Deleted 2026-10-28 because they do nothing on the fork, and several fire on the fork's own releases: `nightly`, `signing-test`, `package`, `upload-release-to-r2`, `publish-vortex-api`, `winget-release`, `linear-release`, `annotate-mixpanel-release`, `fingerprint-fixed`, `fingerprint-released`, `fingerprint-resolve`, `cherry-pick`, `pr-maintenance`, `review-extension-issue-created`, `game-extension-test`, and since the v2.11.0 sync `discord-release` (fires on the fork's own `release: published`), `lint-metrics` and `upgrade-electron` (both daily crons, the shape that got Actions paused). Kept: `main`, `format`, `actions-check`, `e2e` (upstream's, fork-customised) and the fork's own `release-linux`, `rebase-upstream`, `test-pkgbuild`, `update-api-tag`.
 
 - **On a hand-merge,** an upstream edit to a deleted file shows as `DU` (modify/delete). Resolve with `git rm .github/workflows/<file>`; don't take the upstream copy. The smoke probe fails if one comes back.
 - **The automated sync needs nothing.** `rebase-upstream.sh` replaces `.github/workflows/` with master's set (`git rm -r` then `git checkout master --`), so upstream copies are dropped before the push.
@@ -514,6 +526,44 @@ When writing any code that handles an irreversible side effect (extract, install
 
 After an upstream merge, `node --check` the top-level `.mjs` files (or run `pnpm install` end-to-end). A merge can concatenate identical imports from both sides into a duplicate-identifier SyntaxError that doesn't surface until runtime — `InstallAssets.mjs` post-merge `a918d52ef` carried two `import { glob } from "glob"` lines, fixed in `ff431e7c1`.
 
+The same stacking hits object literals: in the v2.11.0 sync `autosort.ts`'s loot `runExecutable` options came out with two identical `onExit:` keys (TS1117). Neither showed as a conflict.
+
+### Clean auto-merges that only typecheck catches (v2.11.0)
+
+Three of these in one sync, none raised as a conflict, all in fork code that sat next to an upstream refactor:
+
+- **A binding renamed under fork code.** Upstream renamed `backup2Path` → `binaryBackupPath` in `getManifestImpl`'s destructure (`activationStore.ts`). The fork's Wine-era backup fallback (`7e4034b77`) still read `backup2Path` → TS2552. A rename in a destructure next to a fork hunk merges cleanly on both sides.
+- **Branded ids.** Upstream now types profile ids and staging folders as `VortexProfileId` / `VortexStagingFolder` (`@vortex/shared` `types/ids.ts`). Fork code passing plain strings (`resolveExternalChangesBeforePurge` in `deploy.ts`) fails TS2345. Wrap with `VortexProfileId(...)` / `VortexStagingFolder(...)`, as upstream's own callers do.
+- **Duplicate object keys** (above).
+
+So **`pnpm run typecheck` is a merge gate, not a nicety**: run it before reading any test result.
+
+### Measure the fork's delta against the last synced tag, not by author
+
+The fork merges upstream **release branches**, so a 3-way merge with a later tag conflicts on files the fork never touched: both sides changed them from the merge base, the fork side through `release/vX.Y` cherry-picks. The playbook's older "check the author with `git log --format=%an`" test is blind to deltas made **inside a merge commit** (most fork resolutions, e.g. the §3 loot casing), because `--no-merges` drops them. The test that works is the fork's delta against the upstream tag it last synced to:
+
+```bash
+for f in $(git diff --name-only --diff-filter=U); do
+  echo "$(git diff --numstat v<last-synced> <pre-merge> -- "$f" | awk '{print "+"$1"/-"$2}') $f"
+done
+```
+
+A file with an empty line here is pure release-branch drift: take the new tag's version. In v2.11.0 that settled 13 of the 29 files still conflicted after the mechanical ones (workflows, CHANGELOG/README, pnpm files, `packages/paths`), out of 41 in all. The rest all carried a real fork delta, and in most of them the delta sat **outside** the conflict hunks (autosort, PluginPersistor, hardlink_activator, InstallManager), so the hunks took upstream's side and the fork lines survived in the auto-merged regions.
+
+### Upstream sometimes lands the fork's fix itself — retire the fork copy
+
+v2.11.0 shipped `src/renderer/src/util/getVolumePath.ts` (`07acaeb44`, "Resolve volume paths on Linux for staging folder suggestions"). It does the same stat.dev walk to the mount point that the fork had inlined in `gamemode_management/util/discovery.ts` `suggestStagingPath` and `mod_management/views/Settings.tsx` `suggestPath`. Both fork branches were dropped for upstream's code, and the fork's `discovery.test.ts` (which mocked `fs.statAsync` for the walk) went with them; upstream's `getVolumePath.test.ts` covers the walk. When a conflict shows the fork's Linux branch next to a new upstream helper, read the helper before keeping both.
+
+**Not every superseded guard is retired.** The same release made `firststeps_dashlet/todos.tsx` cross-platform (`statfsSync` for free space, `getVolumePath` for the drive). The fork's Linux short-circuits there (ONBRD-02a, `8c721900b`: show the download/staging tiles unconditionally, print the full path instead of a drive) were **kept**: they are an onboarding decision, not a missing-API workaround, and dropping them changes what Linux users see. Revisit them deliberately, not inside a sync. What broke was the fork's win32 test, which asserted `winapi.GetDiskFreeSpaceEx` and only surfaced in the full renderer run, because it auto-merged cleanly. Mocking `fs` for code that does `import { statfsSync } from "fs"` needs `{ ...mocked, default: mocked }`, as upstream's `getVolumePath.test.ts` does; without `default` the module keeps the real function (a mock-identity check reads `true` in the test while the subject calls the real `fs`).
+
+### Both sides added the same test file
+
+`GameModeManager.test.ts` and `util/discovery.test.ts` came in `AA`: upstream wrote new suites under names the fork had already used for its Linux tests. The suites share nothing (different subjects, incompatible `vi.mock` sets), so keep upstream's file and move the fork's to `<name>.linuxRetry.test.ts` (or similar). Expect the fork suite to need a rewrite rather than a move: the old one mocked `./actions/session` wholesale, and upstream's `GameModeManager` now reaches `reducers/session.ts` through `nexus_integration`, where the stubbed action creators crash at import (`action.getType is not a function`). The rewrite mocks only `getVortexPath`, `quickDiscovery` and `requestDetectedGames`, and is mutation-checked.
+
+### Toolchain moves in v2.11.0: no Volta, pnpm 11
+
+Upstream deleted Volta, the GitLab pipeline and the dev container (`6aaffa9eb`, APP-524). Node comes from `devEngines.runtime` (24.22.1, `onFail: download`), and `packageManager` is `pnpm@11.10.0`. The fork's `docker/linux/Dockerfile.devcontainer` edits were dropped with the file, since nothing references it. `release-linux.yml` reads `package.json` `engines.node`, which upstream still sets, so it needs no change; if upstream ever drops `engines.node`, that step silently sets `NODE_VERSION` to `undefined`. `main.yml`'s `api` job still installs Volta, but it is gated to `Nexus-Mods/Vortex` and never runs here.
+
 ### Stray working-tree diffs will block cherry-picks
 
 `etc/Dependency Report.md` and `packages/vortex-api/lib/api.d.ts` regenerate whenever the build runs and show up dirty in `git status`. They're out of scope for basically every Linux fix. Stash before `git checkout` / `git cherry-pick`, pop after:
@@ -596,6 +646,8 @@ Each entry is a real bug we hit at least once — written down so the next merge
 - **`winapi-bindings` as a transitive native dep causes EEXIST on Linux packaging.** Pulled in by `exe-version`, `permissions`, `turbowalk`, `wholocks`, `vortex-parse-ini`. The Linux shim replaces the JS at build time, but the `.node` binary still ships unless we explicitly exclude it. Fix: `electron-builder.config.cjs` with a platform-conditional `files` array — `!**/winapi-bindings/**` on Linux. Commit `0ccaff0ed`.
 
 ### packages/paths exports missing — check master before reaching for new code
+
+> **Superseded in the v2.11.0 sync.** Upstream re-created `packages/paths` as a different package, `@nexusmods/paths` (`055a8b5fa` "Create paths package"; used by the new file-tree UI). Every file in the directory conflicted `AA` against the fork's restored v2.0.0 `@vortex/paths`. A census (`rg "from ['\"]@vortex/paths|NodeFilesystem" src packages -g '!packages/paths*'`, positive-controlled against `packages/paths-node`) found no importer outside the pair, so the directory is now upstream's byte for byte and `packages/paths-node` (whose only consumer was `@vortex/paths`) is deleted. The restore-from-master advice below no longer applies. If `@vortex/paths` symbols resurface as "exports missing", the code is in `sync-v2.11.0/master-pre-merge`.
 
 - **Aggregate typecheck surfaces a wave of "exports missing" errors from `@vortex/paths` (e.g. `pathLengthBucketRoot`, `BucketKey`, `getBucketKeyForPath`).** First instinct is to re-implement the missing exports against whatever the calling sites expect — that's wrong. The likely cause is the upstream feature branch dropped `packages/paths/src/` and `packages/paths-node/src/` inadvertently, while master still has them. Restore from master rather than re-implementing:
     ```bash
@@ -739,45 +791,46 @@ Both forms now have named-script equivalents: `skip-on-windows.mjs` (`&&`, `exit
 
 Durable references to the fork-local Linux fixes this file depends on. If any of these commits are missing from either branch after a merge, something got reverted.
 
-| Fix                                                                                                             | master                                   | linux-port       |
-| --------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ---------------- |
-| ~~Three gamebryo extensions use `skip-on-linux.mjs`~~ — **superseded** by native CI rebuild                     | `c408173b9`                              | _SYNC-39 v8.1_   |
-| Remove skip-on-linux from gamebryo-plugin-management + platform-aware native copy                               | `ba23aee71`                              | _SYNC-39 v8.1_   |
-| Remove skip-on-linux from bsa-support + archive-support; CI rebuilds bsatk                                      | `833f02db0`                              | _SYNC-39 v8.1_   |
-| Remove win32 guard from `testPathTransfer`                                                                      | `7cfe61602`                              | `8e8b13284`      |
-| Allowlist `winapi-bindings` from `nodeExternals`                                                                | `e69401abf`                              | `0cccf116b`      |
-| Pass real plugin filenames to LOOT + filter ghosts                                                              | `324da1814`                              | `72641450c`      |
-| `resolvePathCase` in `externalChanges` (stops spurious "mods are redundant")                                    | `140a57217`                              | _SYNC-39 v8.1_   |
-| Heal stale empty staging dirs across install attempts                                                           | `7e2c40e94`                              | `be30e0c05`      |
-| Named `skip-on-linux.mjs` sibling guard (gamestore-xbox)                                                        | `5acb3d098`                              | `a41403030`      |
-| `src/main` packaging points at `build/` (not `dist/`) after upstream rename                                     | `4d1ea811b`                              | _master-only_    |
-| `chmod +x` pnpm-bundled `gyp_main.py` before `pnpm install` in CI                                               | `f0a0d2178`                              | _master-only_    |
-| Gate `fingerprint-*.yml` workflows to `Nexus-Mods/Vortex` repo only                                             | `7fd37ff71`                              | _master-only_    |
-| Direct Proton launch + Snap IPC symlinks + path-boundary matching                                               | `096b6376c`                              | _SYNC-39 v8.1_   |
-| Phase 25 / SYNC-13: restore `packages/paths` + `packages/paths-node` from upstream v2.0.0                       | `f9d305d7d`                              | _master-only_    |
-| Phase 25 / SYNC-12: restore `gamebryo-ba2-support` + ba2tk catalog + CI rebuild step                            | `b28d37e31`                              | _master-only_    |
-| Phase 25 / SYNC-14: restore chunking + download_management spine + bsdiff-node test                             | `9a17907b6`                              | _master-only_    |
-| Phase 25 / SYNC-15 + SYNC-16: restore four upstream CI workflows (deny-list provenance in body — see §11)       | `83995b611`                              | _master-only_    |
-| Phase 25 / SYNC-15 + SYNC-16: restore docs (flatpak + AGENTS-DEBUGGING + structure) + add Playbook §11          | `83995b611`                              | _master-only_    |
-| **Phase 30 (v2.0.0-linux-rebased) milestone closure** — FF-merge PR #4 + canonical tag + linux-port catch-up    | `f570149ea` (tag `v2.0.0-linux-rebased`) | `6a28945d1`      |
-| Phase 35 Wave 2: restore `packages/paths{,-node}/src/` from master (typecheck 130 → 0)                          | `52ea1941b`                              | _master-only_    |
-| Phase 36 Path C forward-sync 3-way merge (1st parent `d494bcb7d` master / 2nd parent `f1425a5c8`)               | `c4d1b4555`                              | _via 2nd-parent_ |
-| Phase 36 Wave 5 fix-up: revert orphan delete-cherry (DownloadManager.ts restore)                                | `31c8ad3e4`                              | _master-only_    |
-| Phase 36 Wave 5 fix-up: bump @nexusmods/nexus-api 1.6.0 (cherry-dropped lockfile hunks)                         | `799ad300f`                              | _master-only_    |
-| **Phase 37 (v2.0.1-linux-rebased) milestone closure** — Path C merge + canonical tag + cherry-pick              | `c4d1b4555` (tag `v2.0.1-linux-rebased`) | `799ad300f`      |
-| Phase 38 (v8.2) — config bucket (workspace + lockfile + root configs parse, pnpm-lock regen)                    | `84c3310a4`                              | _master-only_    |
-| Phase 38–43 (v8.2) — thin-patch series resolving ~108 source files / ~234 regions on `sync/upstream-v2.0.2`     | PR #6 head `fe07ccee6`                   | _master-only_    |
-| Phase 39–43 (v8.2) — drop orphan `__tests__/reducers.download_management.test.js` (Jest-era, post-relocation)   | `35bb18e67`                              | _master-only_    |
-| Phase 39–43 (v8.2) — fix-up: `rolldown.base.mjs` alias param restored after smaller-diff drop (see §2.5)        | `8519f6d29`                              | _master-only_    |
-| Phase 39–43 (v8.2) — fix-up: `gamebryo-ba2-support` skip-on-windows guard removed (see §1)                      | `3452f94f1`                              | _master-only_    |
-| Phase 39–43 (v8.2) — fix-up: `InstallAssets.mjs` duplicate `import { glob } from "glob"` (see merge-stack)      | `ff431e7c1`                              | _master-only_    |
-| Phase 39–43 (v8.2) — fix-up: `.oxfmtrc.json` ignore `fingerprints/dist/**` (see §13)                            | `fe07ccee6`                              | _master-only_    |
-| **v8.2 milestone closure** — merge `c4bd2afb7` of `sync/upstream-v2.0.2` + tag `v2.0.2-linux-rebased`           | `c4bd2afb7` (tag `ec12890c3`)            | _deferred_       |
-| v2.6.3 sync — hand-merge on `sync/upstream-v2.6.3` (base was `v2.5.0`; automation blocked, see dist/CI gotchas) | `02affcf52`                              | _master-only_    |
-| Linux electron-builder target restored to AppImage + deb after upstream `zip` regression (see §16)              | `536a63a62`                              | _master-only_    |
-| Stable-name `vortex-setup.AppImage` rename restored in `release-linux.yml` (see §16)                            | `2be888bdb`                              | _master-only_    |
-| v2.7.1 sync — hand-merge of `release/v2.7` @ `48c20dcab` (tag was on master, see release-tag gotchas)           | `944f5f9da`                              | _master-only_    |
-| v2.9.1 sync — hand-merge of `release/v2.9` @ `c80326367` (= tag); fork loot machinery retired (§10), §17–§19    | branch `sync/upstream-v2.9.1`            | _master-only_    |
+| Fix                                                                                                                   | master                                                                       | linux-port       |
+| --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ---------------- |
+| ~~Three gamebryo extensions use `skip-on-linux.mjs`~~ — **superseded** by native CI rebuild                           | `c408173b9`                                                                  | _SYNC-39 v8.1_   |
+| Remove skip-on-linux from gamebryo-plugin-management + platform-aware native copy                                     | `ba23aee71`                                                                  | _SYNC-39 v8.1_   |
+| Remove skip-on-linux from bsa-support + archive-support; CI rebuilds bsatk                                            | `833f02db0`                                                                  | _SYNC-39 v8.1_   |
+| Remove win32 guard from `testPathTransfer`                                                                            | `7cfe61602`                                                                  | `8e8b13284`      |
+| Allowlist `winapi-bindings` from `nodeExternals`                                                                      | `e69401abf`                                                                  | `0cccf116b`      |
+| Pass real plugin filenames to LOOT + filter ghosts                                                                    | `324da1814`                                                                  | `72641450c`      |
+| `resolvePathCase` in `externalChanges` (stops spurious "mods are redundant")                                          | `140a57217`                                                                  | _SYNC-39 v8.1_   |
+| Heal stale empty staging dirs across install attempts                                                                 | `7e2c40e94`                                                                  | `be30e0c05`      |
+| Named `skip-on-linux.mjs` sibling guard (gamestore-xbox)                                                              | `5acb3d098`                                                                  | `a41403030`      |
+| `src/main` packaging points at `build/` (not `dist/`) after upstream rename                                           | `4d1ea811b`                                                                  | _master-only_    |
+| `chmod +x` pnpm-bundled `gyp_main.py` before `pnpm install` in CI                                                     | `f0a0d2178`                                                                  | _master-only_    |
+| Gate `fingerprint-*.yml` workflows to `Nexus-Mods/Vortex` repo only                                                   | `7fd37ff71`                                                                  | _master-only_    |
+| Direct Proton launch + Snap IPC symlinks + path-boundary matching                                                     | `096b6376c`                                                                  | _SYNC-39 v8.1_   |
+| Phase 25 / SYNC-13: restore `packages/paths` + `packages/paths-node` from upstream v2.0.0                             | `f9d305d7d`                                                                  | _master-only_    |
+| Phase 25 / SYNC-12: restore `gamebryo-ba2-support` + ba2tk catalog + CI rebuild step                                  | `b28d37e31`                                                                  | _master-only_    |
+| Phase 25 / SYNC-14: restore chunking + download_management spine + bsdiff-node test                                   | `9a17907b6`                                                                  | _master-only_    |
+| Phase 25 / SYNC-15 + SYNC-16: restore four upstream CI workflows (deny-list provenance in body — see §11)             | `83995b611`                                                                  | _master-only_    |
+| Phase 25 / SYNC-15 + SYNC-16: restore docs (flatpak + AGENTS-DEBUGGING + structure) + add Playbook §11                | `83995b611`                                                                  | _master-only_    |
+| **Phase 30 (v2.0.0-linux-rebased) milestone closure** — FF-merge PR #4 + canonical tag + linux-port catch-up          | `f570149ea` (tag `v2.0.0-linux-rebased`)                                     | `6a28945d1`      |
+| Phase 35 Wave 2: restore `packages/paths{,-node}/src/` from master (typecheck 130 → 0)                                | `52ea1941b`                                                                  | _master-only_    |
+| Phase 36 Path C forward-sync 3-way merge (1st parent `d494bcb7d` master / 2nd parent `f1425a5c8`)                     | `c4d1b4555`                                                                  | _via 2nd-parent_ |
+| Phase 36 Wave 5 fix-up: revert orphan delete-cherry (DownloadManager.ts restore)                                      | `31c8ad3e4`                                                                  | _master-only_    |
+| Phase 36 Wave 5 fix-up: bump @nexusmods/nexus-api 1.6.0 (cherry-dropped lockfile hunks)                               | `799ad300f`                                                                  | _master-only_    |
+| **Phase 37 (v2.0.1-linux-rebased) milestone closure** — Path C merge + canonical tag + cherry-pick                    | `c4d1b4555` (tag `v2.0.1-linux-rebased`)                                     | `799ad300f`      |
+| Phase 38 (v8.2) — config bucket (workspace + lockfile + root configs parse, pnpm-lock regen)                          | `84c3310a4`                                                                  | _master-only_    |
+| Phase 38–43 (v8.2) — thin-patch series resolving ~108 source files / ~234 regions on `sync/upstream-v2.0.2`           | PR #6 head `fe07ccee6`                                                       | _master-only_    |
+| Phase 39–43 (v8.2) — drop orphan `__tests__/reducers.download_management.test.js` (Jest-era, post-relocation)         | `35bb18e67`                                                                  | _master-only_    |
+| Phase 39–43 (v8.2) — fix-up: `rolldown.base.mjs` alias param restored after smaller-diff drop (see §2.5)              | `8519f6d29`                                                                  | _master-only_    |
+| Phase 39–43 (v8.2) — fix-up: `gamebryo-ba2-support` skip-on-windows guard removed (see §1)                            | `3452f94f1`                                                                  | _master-only_    |
+| Phase 39–43 (v8.2) — fix-up: `InstallAssets.mjs` duplicate `import { glob } from "glob"` (see merge-stack)            | `ff431e7c1`                                                                  | _master-only_    |
+| Phase 39–43 (v8.2) — fix-up: `.oxfmtrc.json` ignore `fingerprints/dist/**` (see §13)                                  | `fe07ccee6`                                                                  | _master-only_    |
+| **v8.2 milestone closure** — merge `c4bd2afb7` of `sync/upstream-v2.0.2` + tag `v2.0.2-linux-rebased`                 | `c4bd2afb7` (tag `ec12890c3`)                                                | _deferred_       |
+| v2.6.3 sync — hand-merge on `sync/upstream-v2.6.3` (base was `v2.5.0`; automation blocked, see dist/CI gotchas)       | `02affcf52`                                                                  | _master-only_    |
+| Linux electron-builder target restored to AppImage + deb after upstream `zip` regression (see §16)                    | `536a63a62`                                                                  | _master-only_    |
+| Stable-name `vortex-setup.AppImage` rename restored in `release-linux.yml` (see §16)                                  | `2be888bdb`                                                                  | _master-only_    |
+| v2.7.1 sync — hand-merge of `release/v2.7` @ `48c20dcab` (tag was on master, see release-tag gotchas)                 | `944f5f9da`                                                                  | _master-only_    |
+| v2.9.1 sync — hand-merge of `release/v2.9` @ `c80326367` (= tag); fork loot machinery retired (§10), §17–§19          | branch `sync/upstream-v2.9.1`                                                | _master-only_    |
+| v2.11.0 sync — hand-merge of `release/v2.11` @ `9c785f8ae` (= tag); Steam.ts re-port (§9), paths package (see gotcha) | branch `sync/upstream-v2.11.0`, rollback tag `sync-v2.11.0/master-pre-merge` | _master-only_    |
 
 Phase 36 cherry-pick filter range: `merge-base(linux-port, master) = 538aef374..c4d1b4555` with `--no-merges` + patch-id dedup → 407 candidates → 52 clean + 12 auto-resolved + 324 skipped + 2 fix-ups = 66 commits added to linux-port.
 

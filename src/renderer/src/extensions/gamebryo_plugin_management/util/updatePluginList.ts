@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import * as path from "path";
 
 import { getErrorCode, getErrorMessageOrDefault, unknownToError } from "@vortex/shared";
@@ -81,9 +81,18 @@ async function updatePluginListImpl(
         path: modPath,
         error: getErrorMessageOrDefault(err),
       });
-      recordErrorSpan("the game folder could not be read", unknownToError(err), {
-        [SpanAttribute.ErrorCode]: getErrorCode(err) ?? "",
-      });
+      // a game that is gone is discovery's to report, not a failed read
+      const gameGone =
+        getErrorCode(err) === "ENOENT" &&
+        (await stat(discovery.path).then(
+          () => false,
+          () => true,
+        ));
+      if (!gameGone) {
+        recordErrorSpan("the game folder could not be read", unknownToError(err), {
+          [SpanAttribute.ErrorCode]: getErrorCode(err) ?? "",
+        });
+      }
       return undefined;
     }
     return selectPluginFiles(modPath, fileNames, gameId);
@@ -177,7 +186,8 @@ async function updatePluginListImpl(
       }
     }
   }
-  persistor.setKnownPlugins(fileNameByPluginId, blueprintIds);
+  const modPluginIds = new Set(pluginIds.filter((pluginId) => pluginStates[pluginId].modId !== ""));
+  persistor.setKnownPlugins(fileNameByPluginId, blueprintIds, modPluginIds);
   // rides on every error span for the rest of the session.
   setErrorContext(SpanAttribute.PluginCount, String(pluginIds.length));
   setErrorContext(SpanAttribute.PluginFormat, pluginFormat(gameId));

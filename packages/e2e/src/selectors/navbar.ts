@@ -10,6 +10,8 @@ export class NavBar {
   readonly preferencesLink: Locator;
   readonly profilesLink: Locator;
   readonly extensionsLink: Locator;
+  /** The menu's "Apply" button, shown while there are changes to apply. */
+  readonly applyButton: Locator;
 
   constructor(page: Page) {
     this.page = page;
@@ -28,5 +30,6 @@ export class NavBar {
     this.gamesLink = page.locator('a[href="#/games"]').first();
     this.homeLink = page.locator(".main-nav-sidebar a").first();
     this.extensionsLink = page.getByText("Extensions", { exact: true }).first();
+    this.applyButton = page.getByTestId("menu-apply");
   }
 }

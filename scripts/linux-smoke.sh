@@ -224,6 +224,26 @@ for sym in findAllLinuxSteamPaths steamRoots; do
     probe "$sym in Steam.ts" FAIL "not found"
   fi
 done
+# v2.11.0 rewrote Steam.ts and dropped manifestData, which the fork read oslist from.
+if grep -qF 'manifestLeaf(appState, "oslist")' src/renderer/src/util/Steam.ts 2>/dev/null; then
+  probe "getProtonInfo gets the manifest oslist" PASS
+else
+  probe "getProtonInfo gets the manifest oslist" FAIL "never-launched Linux-native games read as Proton again"
+fi
+# Upstream's own call passes options.env third, which lands in the fork's appId slot (§8).
+if tr -d ' \n' < src/renderer/src/util/Steam.ts 2>/dev/null \
+   | grep -qF 'buildProtonEnvironment(gameEntry.compatDataPath,steamPath,gameEntry.appid,'; then
+  probe "runToolWithProton passes appid as 3rd arg" PASS
+else
+  probe "runToolWithProton passes appid as 3rd arg" FAIL "env lands in appId — SteamAppId breaks (playbook §8)"
+fi
+
+# §10 — loot comes from upstream node-loot (NEGATIVE gate on the retired fork machinery)
+section 10 "Retired fork loot machinery stays gone"
+stub=$(grep -rlF "libloot_wstring_stub" src/ --include='*.ts' 2>/dev/null || true)
+[[ -z "$stub" ]] \
+  && probe "no libloot_wstring_stub reference in src/" PASS \
+  || probe "no libloot_wstring_stub reference in src/" FAIL "in: $stub — retired v2.9.1, preloads a file nothing builds"
 
 # §14 — dart-sass not in beforePack deletion list
 section 14 "dart-sass survives beforePack"
@@ -286,7 +306,7 @@ fi
 # §20 — Upstream-only workflows stay deleted on the fork (NEGATIVE gate)
 section 20 "Upstream-only workflows deleted"
 back=""
-for wf in nightly signing-test package upload-release-to-r2 publish-vortex-api winget-release linear-release annotate-mixpanel-release fingerprint-fixed fingerprint-released fingerprint-resolve cherry-pick pr-maintenance review-extension-issue-created game-extension-test; do
+for wf in nightly signing-test package upload-release-to-r2 publish-vortex-api winget-release linear-release annotate-mixpanel-release fingerprint-fixed fingerprint-released fingerprint-resolve cherry-pick pr-maintenance review-extension-issue-created game-extension-test discord-release lint-metrics upgrade-electron; do
   [[ -f ".github/workflows/$wf.yml" ]] && back="$back $wf"
 done
 [[ -z "$back" ]] \

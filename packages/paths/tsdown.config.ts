@@ -1,16 +1,16 @@
-import { defineConfig } from "tsdown";
+import { defineConfig, type UserConfig } from "tsdown";
 
-export default defineConfig({
-  entry: {
-    index: "./src/index.ts",
-  },
+const config: UserConfig = defineConfig({
+  entry: "./src/index.ts",
   format: ["esm", "commonjs"],
+  sourcemap: true,
   dts: {
     sourcemap: true,
   },
-  exports: true,
-  checks: {
-    pluginTimings: false,
+  exports: {
+    devExports: "development",
   },
   platform: "neutral",
 });
+
+export default config;

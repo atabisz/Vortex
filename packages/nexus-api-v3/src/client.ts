@@ -1,6 +1,7 @@
 import createClient, { type Middleware } from "openapi-fetch";
 
 import { V3ApiError } from "./errors";
+import type { TelemetryEvent } from "./eventTypes";
 import type { components, paths } from "./generated/nexus-api-v3";
 import type {
   components as internalComponents,
@@ -20,6 +21,13 @@ export interface NexusV3ClientOptions {
    * settles: fetch has no timeout of its own.
    */
   signal?: AbortSignal;
+}
+
+/** One event of a telemetry batch: the client's id for it, when it happened, and the event. */
+export interface ITelemetryEventEntry {
+  id: string;
+  date: Temporal.Instant;
+  event: TelemetryEvent;
 }
 
 export type NexusV3Client = ReturnType<typeof createNexusV3Client>;
@@ -184,6 +192,38 @@ export function createNexusV3Client(options: NexusV3ClientOptions) {
       };
     },
 
+    async resolveDetectedGames(
+      contents: paths["/vortex/detected-games"]["post"]["requestBody"]["content"]["application/json"],
+    ): Promise<components["schemas"]["DetectedGame"][]> {
+      const { data, error, response } = await client.POST("/vortex/detected-games", {
+        body: contents,
+      });
+
+      if (error) throw toV3Error(error, response);
+
+      const { games } = data.data;
+      const res = Array.from<components["schemas"]["DetectedGame"]>({ length: games.length });
+
+      for (let i = 0; i < games.length; i++) {
+        const game = games[i]!;
+
+        res[i] = {
+          extension: game.extension,
+          game_id: game.game_id,
+          game_uid: game.game_uid,
+          image_url: game.image_url,
+          is_favourite: game.is_favourite,
+          store_ids: {
+            epic: Array.from(game.store_ids.epic),
+            gog: Array.from(game.store_ids.gog),
+            steam: Array.from(game.store_ids.steam),
+          },
+        };
+      }
+
+      return res;
+    },
+
     /**
      * Resolve mod-level display details (name, summary, status, thumbnail, adult
      * flag) for a set of composite mod UIDs. Up to 2000 `modIds` per call;
@@ -196,6 +236,66 @@ export function createNexusV3Client(options: NexusV3ClientOptions) {
       if (error) throw toV3Error(error, response);
       return Array.from(data.data.mods);
     },
+
+    /** Fetch one mod's details, its description and tags among them, by its composite mod UID. */
+    async getModById(id: string): Promise<components["schemas"]["Mod"]> {
+      const { data, error, response } = await client.GET("/mods/{id}", {
+        params: { path: { id } },
+      });
+      if (error) throw toV3Error(error, response);
+      return {
+        ...data.data,
+        tags: Array.from(data.data.tags),
+        gallery_images: Array.from(data.data.gallery_images),
+      };
+    },
+
+    /**
+     * Issue signed download links for a mod file version, best CDN location first, and record
+     * the download, so it's only for a download the user asked for. Premium users need no `key`
+     * and `expires`; anyone else needs the pair the website generates. Links expire in hours.
+     */
+    async getModFileVersionDownloadLink(
+      gameDomain: string,
+      fileVersionId: string,
+      download: {
+        key?: string;
+        expires?: number;
+        collectionId?: number;
+        applicationName?: string;
+      } = {},
+    ) {
+      const { data, error, response } = await client.GET(
+        "/games/{game_domain}/mod-file-versions/{game_scoped_id}/download-link",
+        {
+          params: {
+            path: { game_domain: gameDomain, game_scoped_id: fileVersionId },
+            query: {
+              key: download.key,
+              expires: download.expires,
+              collection_id: download.collectionId,
+            },
+            header: { "Application-Name": download.applicationName },
+          },
+        },
+      );
+      if (error) throw toV3Error(error, response);
+      return data.data;
+    },
+
+    /**
+     * Search published mods, sorted, filtered and a page at a time, by number or by cursor.
+     * Every field of the search is optional; the API defaults to endorsements, by cursor, 20 a
+     * page. `meta` pages the same way as the request.
+     */
+    async searchMods(search: components["schemas"]["ModsSearchRequest"]): Promise<{
+      mods: components["schemas"]["ModSummary"][];
+      meta: components["schemas"]["ModsSearchPaginationMeta"];
+    }> {
+      const { data, error, response } = await client.POST("/mods/search", { body: search });
+      if (error) throw toV3Error(error, response);
+      return { mods: Array.from(data.data.mods), meta: data.meta };
+    },
   };
 }
 
@@ -206,7 +306,13 @@ export type NexusV3InternalClient = ReturnType<typeof createNexusV3InternalClien
  * fragment. Same auth and transport as the public client; kept as a separate client so the
  * internal paths stay off the public surface.
  */
-export function createNexusV3InternalClient(options: NexusV3ClientOptions) {
+export function createNexusV3InternalClient(
+  options: NexusV3ClientOptions & {
+    clientName: string;
+    clientVersion: string;
+    instanceId?: string;
+  },
+) {
   const client = createClient<internalPaths>({
     baseUrl: options.baseUrl,
     headers: authHeaders(options),
@@ -216,6 +322,29 @@ export function createNexusV3InternalClient(options: NexusV3ClientOptions) {
   for (const mw of options.middleware ?? []) {
     client.use(mw);
   }
+
+  const sendTelemetryEvents = async (events: readonly ITelemetryEventEntry[]) => {
+    const { data, error, response } = await client.POST("/telemetry/events", {
+      body: {
+        client: {
+          name: options.clientName,
+          version: options.clientVersion,
+          instance_id: options.instanceId,
+        },
+
+        events: events.map(({ id, date, event }) => ({
+          id: id,
+          occurred_at: date.toString(),
+          version: event.version,
+          type: event.type,
+          payload: event.payload,
+        })),
+      },
+    });
+
+    if (error) throw toV3Error(error, response);
+    return data.data;
+  };
 
   return {
     ...client,
@@ -227,6 +356,18 @@ export function createNexusV3InternalClient(options: NexusV3ClientOptions) {
       });
       if (error) throw toV3Error(error, response);
       return data.data;
+    },
+
+    telemetryEvent(id: string, date: Temporal.Instant, event: TelemetryEvent) {
+      return sendTelemetryEvents([{ id, date, event }]);
+    },
+
+    /**
+     * Submits several events in one request. The API accepts or rejects each event on its own,
+     * so check `rejected` in the ack.
+     */
+    telemetryEvents(events: readonly ITelemetryEventEntry[]) {
+      return sendTelemetryEvents(events);
     },
   };
 }
