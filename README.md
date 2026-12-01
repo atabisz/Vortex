@@ -2,7 +2,7 @@
 
 > **This is an unofficial community fork.** The real project is [Nexus-Mods/Vortex](https://github.com/Nexus-Mods/Vortex) — maintained by Nexus Mods, with official releases for Windows only, and where you should report bugs if you're on Windows. This fork exists just to get Vortex working on Linux. For general support, feature requests, and anything that isn't a Linux-specific issue, head over there.
 
-Linux builds (AppImage + .deb) are published as [releases on this fork](../../releases). Each Linux release follows an upstream tag — `v2.11.0-linux` is upstream `v2.11.0` plus the Linux patches.
+Linux builds (AppImage + .deb) are published as [releases on this fork](../../releases). Each Linux release follows an upstream tag — `v2.11.0-linux` is upstream `v2.11.0` plus the Linux patches; a `.1` suffix is a fork-only fix on the same upstream version.
 
 ---
 
@@ -46,7 +46,7 @@ makepkg -si
 
 ## What Works
 
-**As of v2.11.0-linux (2026-11-29):**
+**As of v2.11.0-linux.1 (2026-12-01):**
 
 - **Launches on Linux** — `pnpm run start` boots without crashing; the native addons (loot, ba2tk, vortexmt, xxhash-addon and friends) compile and load. LOOT runs on upstream node-loot's own Linux support (vendored `libloot.so.0`) since v2.9.1-linux, so the fork no longer builds libloot from source.
 - **FOMOD installer** — C#/.NET FOMOD installers work via native Linux binaries — no Wine needed.
@@ -105,6 +105,7 @@ The full development plan is in [VORTEX-LINUX.md](VORTEX-LINUX.md).
 
 Since v2.0.0, releases have mostly been upstream syncs — each one merges the new upstream tag, fixes whatever it broke on Linux, and gets a matching `-linux` release. The per-sync gotchas are written up in [VORTEX-LINUX-MERGE-PLAYBOOK.md](VORTEX-LINUX-MERGE-PLAYBOOK.md).
 
+- **v2.11.0-linux.1 (2026-12-01)** — Fixes "Files could not be deployed" when two mods ship the same file under different capitalisation (for example SMIM and Assorted Mesh Fixes): deployment now treats those as one file, so your load-order rule decides the winner.
 - **v2.11.0-linux (2026-11-29)** — Synced to upstream v2.11.0 (the 2.10 and 2.11 lines). Upstream rewrote Steam library scanning; the Linux multi-root scan, duplicate-library dedupe and Proton launch fixes were carried onto the new code. Staging-folder suggestions on a second drive now use upstream's own Linux mount-point lookup.
 - **v2.9.1-linux (2026-10-28)** — Synced to upstream v2.9.1, which covers the whole 2.8 and 2.9 lines. Upstream folded plugin management (LOOT), the Xbox/GOG/Origin/Uplay stores and several gamebryo extensions into core; the Linux fixes moved with them. LOOT now uses upstream's native Linux build, retiring the fork's libloot build, loot patch and wstring shim. Linux keeps pkexec elevation where upstream made it Windows-only.
 - **v2.7.1-linux (2026-09-28)** — Synced to upstream v2.7.1.
