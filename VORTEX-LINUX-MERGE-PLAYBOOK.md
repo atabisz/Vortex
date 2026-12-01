@@ -447,6 +447,26 @@ Ruled out, so they don't get retried blind:
 
 ---
 
+## §22 Deployment keys fold case on Linux
+
+```bash
+grep -n "deploymentNormalize" src/renderer/src/extensions/mod_management/{modActivation,index,eventHandlers}.ts
+```
+
+`getNormalizeFunc` follows the target filesystem, so on ext4 it keeps case. Deployment uses it as the key for "which mod owns this file", which made `Meshes/Clutter/Quest/MS11UnholyAltar.nif` (SMIM) and `meshes/clutter/quest/ms11unholyaltar.nif` (Assorted Mesh Fixes) two separate entries. Both deployed: the link step (`resolvePathCase`) put them on the same file, the second link moved the first aside as `.vortex_backup`, and from then on every deploy failed with "Files could not be deployed" on whichever mod came second. The conflict check (`mod-dependency-manager`) already compares paths case-insensitively, so the conflict showed and a load-order rule could be set, and still the lower-priority file could win on disk.
+
+`deploymentNormalize()` in `modActivation.ts` folds case on Linux, and is applied wherever deployment entries are keyed: `deployMods` (full deploy), the single-mod deploy and the merge skip list (`index.ts`), and the deployment-method switch (`eventHandlers.ts`). The key is only a lookup; the `relPath` written to disk is unchanged. Case-folding matches what the fork already does at link time and what Proton presents to the game. Windows is unaffected: its normalizer already folds case.
+
+Tests: `modActivation.deploymentKeys.test.ts` deploys two mods with case-variant paths through the real hardlink method. With the fix, one entry and the later mod wins; the case-sensitive counter-case deploys both. Mutation-checked.
+
+**Cleanup after the fix lands on an install that hit the bug** (done by hand on Alex's Skyrim SE, 2026-12-01):
+
+- Stale `.vortex_backup` files beside case-variant files block the deploy. Each one is a copy of a mod's file; `cmp` it against the mod's staging copy before moving it aside. **Never clear them while the bug is still live**: they were the only thing stopping the lower-priority mod overwriting the winner (2026-11-29, old MfgFix over MfgFix NG).
+- A mod can lose a staged file through the collision. Assorted Mesh Fixes lost `ms11unholyaltar.nif`; it was restored from a byte-identical backup copy. Reinstalling the mod is the general answer.
+- Case-split directories in the game folder (`meshes/architecture/windhelm` beside `meshes/Architecture/windhelm`, `Clutter/quest` beside `Clutter/Quest`) are left over from older deploys and can hold unmanaged copies. Proton may resolve a lookup to either casing.
+
+---
+
 ## What we've learned the hard way
 
 These are the non-obvious things that cost real time during the 2026-05-08 merge, written down so they don't cost the same time twice.

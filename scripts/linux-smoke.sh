@@ -245,6 +245,27 @@ stub=$(grep -rlF "libloot_wstring_stub" src/ --include='*.ts' 2>/dev/null || tru
   && probe "no libloot_wstring_stub reference in src/" PASS \
   || probe "no libloot_wstring_stub reference in src/" FAIL "in: $stub — retired v2.9.1, preloads a file nothing builds"
 
+# §22 — Deployment keys fold case on Linux (every site that keys deployment entries)
+section 22 "Deployment keys fold case on Linux"
+MM=src/renderer/src/extensions/mod_management
+if grep -qF 'fsNormalize(input).toUpperCase()' "$MM/modActivation.ts" 2>/dev/null; then
+  probe "deploymentNormalize folds case" PASS
+else
+  probe "deploymentNormalize folds case" FAIL "case-variant files from two mods both deploy (playbook §22)"
+fi
+# expected call counts: modActivation = definition + deployMods; index = single-mod deploy +
+# merge skip list; eventHandlers = deployment-method switch
+for spec in modActivation:2 index:2 eventHandlers:1; do
+  f=${spec%%:*}
+  want=${spec##*:}
+  hits=$(grep -c "deploymentNormalize(" "$MM/$f.ts" 2>/dev/null || true)
+  if [[ "${hits:-0}" -ge "$want" ]]; then
+    probe "$f.ts keys deployment with deploymentNormalize" PASS
+  else
+    probe "$f.ts keys deployment with deploymentNormalize" FAIL "raw getNormalizeFunc keys this deploy path"
+  fi
+done
+
 # §14 — dart-sass not in beforePack deletion list
 section 14 "dart-sass survives beforePack"
 if grep -qE '^\s*"sass",' src/main/electron-builder.config.cjs 2>/dev/null; then

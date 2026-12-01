@@ -96,7 +96,7 @@ import {
   MANUAL_INSTALLER_PRIORITY,
 } from "./manualInstaller";
 import { answerManualInstallerRequest, MANUAL_INSTALLER_DIALOG_ID } from "./manualInstallerQueue";
-import deployMods from "./modActivation";
+import deployMods, { deploymentNormalize } from "./modActivation";
 import { deriveModInstallName } from "./modIdManager";
 import mergeMods, { mergedSourceName } from "./modMerging";
 import preStartDeployHook from "./preStartDeployHook";
@@ -317,7 +317,7 @@ async function deployModType(
     activator,
     lastDeployment,
     typeId,
-    new BlacklistSet(mergeResult[typeId]?.usedInMerge ?? [], game, normalize),
+    new BlacklistSet(mergeResult[typeId]?.usedInMerge ?? [], game, deploymentNormalize(normalize)),
     genSubDirFunc(game, getModType(typeId)),
     onProgress,
   );
@@ -1324,7 +1324,7 @@ function onDeploySingleMod(api: IExtensionApi) {
     const subdir = genSubDirFunc(game, getModType(mod.type));
     await withActivationLock(async () => {
       try {
-        const normalize = await getNormalizeFunc(dataPath);
+        const normalize = deploymentNormalize(await getNormalizeFunc(dataPath));
         const lastActivation = await loadActivation(
           api,
           gameId,

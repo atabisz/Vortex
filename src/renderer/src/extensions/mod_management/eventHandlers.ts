@@ -45,6 +45,7 @@ import { setActivator } from "./actions/settings";
 import { setInstallPath } from "./actions/settings";
 import { METHOD_UNAVAILABLE_NOTIFICATION_ID } from "./constants";
 import type InstallManager from "./InstallManager";
+import { deploymentNormalize } from "./modActivation";
 import { currentActivator, installPath, installPathForGame } from "./selectors";
 import { ensureStagingDirectory } from "./stagingDirectory";
 import type { IDeploymentManifest } from "./types/IDeploymentManifest";
@@ -752,7 +753,7 @@ async function undeploy(
         }
         let normalize: Normalize;
         try {
-          normalize = await getNormalizeFunc(deployPath);
+          normalize = deploymentNormalize(await getNormalizeFunc(deployPath));
           const lastActivation = await loadActivation(
             api,
             gameMode,

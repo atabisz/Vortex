@@ -34,6 +34,24 @@ async function ensureWritable(api: IExtensionApi, modPath: string): Promise<void
 }
 
 /**
+ * The key deployment uses to tell two mod files apart in the target folder.
+ *
+ * Fork (Linux): getNormalizeFunc follows the target filesystem, so on ext4 it
+ * keeps case and `Meshes/X.nif` from one mod and `meshes/x.nif` from another
+ * become two deployment entries. Both then deploy - the link step resolves them
+ * onto the same file through resolvePathCase - and the lower-priority mod can
+ * end up on disk while the other collides with its .vortex_backup. Games here
+ * run through Proton, which reads the folder case-insensitively, so the keys
+ * fold case to match. See VORTEX-LINUX-MERGE-PLAYBOOK.md "deployment keys".
+ */
+export function deploymentNormalize(
+  fsNormalize: Normalize,
+  platform: NodeJS.Platform = process.platform,
+): Normalize {
+  return platform === "linux" ? (input: string) => fsNormalize(input).toUpperCase() : fsNormalize;
+}
+
+/**
  * activate a list of mod
  *
  * @export
@@ -70,7 +88,7 @@ async function deployMods(
 
   try {
     await ensureWritable(api, destinationPath);
-    const normalize: Normalize = await getNormalizeFunc(destinationPath);
+    const normalize: Normalize = deploymentNormalize(await getNormalizeFunc(destinationPath));
     await method.prepare(destinationPath, true, lastActivation, normalize);
 
     for (let idx = 0; idx < mods.length; idx++) {
