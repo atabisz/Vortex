@@ -658,6 +658,75 @@ describe("PluginPersistor", () => {
     });
   });
 
+  // Skyrim under Proton writes `Plugins.txt`; on a case-sensitive filesystem that is a second file
+  // beside Vortex's `plugins.txt`, and SKSE read the one Vortex had left without active markers
+  describe.skipIf(process.platform === "win32")("the game's own casing of plugins.txt", () => {
+    const GAME_HEADER = "# This file is used by Skyrim to keep track of your downloaded content.";
+    const listed = (fileName: string) =>
+      nodeFs
+        .readFileSync(path.join(paths.pluginDir, fileName), "latin1")
+        .split(/\r?\n/)
+        .filter((line) => line.length > 0 && !line.startsWith("#"));
+
+    it("reads the game's Plugins.txt when it is the only copy", async () => {
+      paths.pluginDir = tmpDir("plugin-gamecase-");
+      nodeFs.writeFileSync(
+        path.join(paths.pluginDir, "Plugins.txt"),
+        `${GAME_HEADER}\r\n*Old.esp\r\n*New.esp\r\n`,
+        { encoding: "latin1" },
+      );
+
+      const fresh = await makePersistor();
+
+      expect(fresh.entry("old.esp").enabled).toBe(true);
+      expect(fresh.entry("new.esp").enabled).toBe(true);
+    });
+
+    it("writes into the game's Plugins.txt rather than beside it", async () => {
+      paths.pluginDir = tmpDir("plugin-gamecase-write-");
+      nodeFs.writeFileSync(
+        path.join(paths.pluginDir, "Plugins.txt"),
+        `${GAME_HEADER}\r\n*Old.esp\r\n`,
+        { encoding: "latin1" },
+      );
+      const fresh = await makePersistor();
+      fresh.setKnownPlugins({ "old.esp": "Old.esp", "new.esp": "New.esp" });
+
+      await fresh.setItem(["new.esp"], JSON.stringify({ enabled: true, loadOrder: 1 }));
+
+      await vi.waitFor(() => expect(listed("Plugins.txt")).toEqual(["*Old.esp", "*New.esp"]));
+      expect(nodeFs.readdirSync(paths.pluginDir).filter((f) => /^plugins\.txt$/i.test(f))).toEqual([
+        "Plugins.txt",
+      ]);
+    });
+
+    it("reads the newer of two casings and leaves both holding the same list", async () => {
+      paths.pluginDir = tmpDir("plugin-gamecase-both-");
+      const ours = path.join(paths.pluginDir, "plugins.txt");
+      const theirs = path.join(paths.pluginDir, "Plugins.txt");
+      // the state found on disk: a stale Vortex copy with nothing marked active, and the game's
+      // newer one with everything active
+      nodeFs.writeFileSync(ours, `${VORTEX_HEADER}\r\nOld.esp\r\nNew.esp\r\n`, {
+        encoding: "latin1",
+      });
+      nodeFs.writeFileSync(theirs, `${GAME_HEADER}\r\n*Old.esp\r\n*New.esp\r\n`, {
+        encoding: "latin1",
+      });
+      nodeFs.utimesSync(ours, new Date(2026, 0, 1), new Date(2026, 0, 1));
+      nodeFs.utimesSync(theirs, new Date(2026, 0, 2), new Date(2026, 0, 2));
+
+      const fresh = await makePersistor();
+      fresh.setKnownPlugins({ "old.esp": "Old.esp", "new.esp": "New.esp" });
+
+      expect(fresh.entry("old.esp").enabled).toBe(true);
+      expect(fresh.entry("new.esp").enabled).toBe(true);
+      await vi.waitFor(() => {
+        expect(listed("plugins.txt")).toEqual(["*Old.esp", "*New.esp"]);
+        expect(listed("Plugins.txt")).toEqual(["*Old.esp", "*New.esp"]);
+      });
+    });
+  });
+
   it("keeps blueprint plugins out of both plugin files", async () => {
     persistor.setKnownPlugins({ "old.esp": "Old.esp", "bp.esm": "BP.esm" }, new Set(["bp.esm"]));
 

@@ -467,6 +467,39 @@ Tests: `modActivation.deploymentKeys.test.ts` deploys two mods with case-variant
 
 ---
 
+## §23 Plugin lists and inis follow the game's casing
+
+```bash
+bash scripts/linux-smoke.sh | grep -A3 "§23"
+grep -nE "readPathFor|writePathsFor" src/renderer/src/extensions/gamebryo_plugin_management/util/PluginPersistor.ts src/renderer/src/extensions/profile_management/sync.ts src/renderer/src/extensions/ini_prep/index.ts extensions/local-gamesettings/src/index.ts
+```
+
+Vortex names the plugin list `plugins.txt`; Skyrim SE under Proton writes `Plugins.txt`. On ext4 those are two files in `AppData/Local/Skyrim Special Edition`, and nothing kept them in step. Found on Alex's Skyrim SE, 2026-12-01: Vortex's copy had no `*` active markers, so it read every plugin as disabled ([PluginPersistor.ts `initFromKeyList`](src/renderer/src/extensions/gamebryo_plugin_management/util/PluginPersistor.ts)) and wrote that back; the game's copy had them all active. The game loaded every plugin, but SKSE imports each plugin's `Interface/Translations/<plugin>_<LANG>.txt` from the active list, and it found none active. Symptom: raw `$` keys across SkyUI (`$Misc`, `$TYPE`, `$PetGear`), with SkyUI, its translation file in the BSA and `sLanguage` all fine. `skse64.log` is the tell: a healthy launch lists `Reading translations from Interface\Translations\SkyUI_SE_ENGLISH.txt...` and one line per UI mod; the broken ones listed none.
+
+Two writers kept recreating the split, and both now go through `src/renderer/src/util/caseVariants.ts`:
+
+- **`PluginPersistor`** reads whichever casing was written last (`readPathFor`), which is what Windows would hand it as the one shared file, and writes every casing that exists (`writePathsFor`), so the game and SKSE get the same list whichever they open. `writeFiles` returns the newest of those mtimes so the watcher doesn't take Vortex's own writes for a foreign change.
+- **Profile sync** (`profile_management/sync.ts`). `syncToProfile` copied the literal `plugins.txt`, which hit ENOENT whenever only `Plugins.txt` existed (logged as "failed to copy to profile"), so the profile's copy went stale. `syncFromProfile` then restored that stale copy as a new `plugins.txt` beside the game's file on every profile switch. That is the likeliest origin of the marker-less list.
+
+Both helpers return the registered path untouched on Windows, so Windows behaviour is unchanged. Tests: the "game's own casing" block in `PluginPersistor.test.ts` and `profile_management/sync.test.ts`, both skipped on win32 and both mutation-checked (the persistor's 3 tests and 4 of sync's 5 go red against the old code; the fifth pins the no-variant default).
+
+**On a merge:** any new literal `path.join(<pluginPath>, "plugins.txt")` or `"loadorder.txt"` that reads or writes the file needs `readPathFor`/`writePathsFor`. `testPluginsLocked` in `gamebryo_plugin_management/index.ts` still checks the literal name; it only looks for EPERM, so a missing file there is harmless.
+
+**How a profile switch undid it.** Switching A→B runs `syncToProfile` for A (game → A's folder, `profile_management/index.ts` "import"), then `syncFromProfile` for B (B's folder → game, "export"); startup runs the import for the active profile. While the import read only the literal `plugins.txt`, every launch that left only the game's `Plugins.txt` made it fail with ENOENT, so A's stored copy froze. Switching away and back then restored the frozen list, unmarked plugins and all. With the fix the import reads whichever casing exists. **On an install that hit it, also refresh the active profile's stored copy** (`<userData>/<gameId>/profiles/<id>/plugins.txt` and `loadorder.txt`) from the game's current list, keeping a backup; the fix only prevents new staleness, it doesn't repair a copy that's already stale. Done on Alex's "Essential Mods for Skyrim" profile 2026-12-01 (stale copy: 28 plugins, none marked, from 11:37 that day).
+
+**INIs: the same split.** The Skyrim SE prefix holds `Skyrim.INI` (2026-04-09, stale) beside `Skyrim.ini`. Two writers put the game's ini in place, and both now write every casing:
+
+- **`ini_prep`**: `ensureIniBackups` seeds `.base`/`.baked` from whichever casing exists (`readPathFor`), and `purgeChanges` restores `.base` into every casing (`writePathsFor`). Tests: `ini_prep/index.test.ts`, mutation-checked (3 of 3 red against the old code).
+- **`local-gamesettings`** (per-profile inis): its profile→game copy writes every casing. It builds against the public api, which doesn't export the core helper, so it carries its own `src/util/caseVariants.ts` (`writePathsFor` only), with tests run by the root vitest config.
+- The `.base`/`.baked` sidecars keep the registered name: Vortex creates them, so they never have a second casing.
+- **`ini_prep`'s bake and the user-edit reconcile (`discoverSettingsChanges`) don't run off Windows at all**: `genIniFormat("winapi")` returns `undefined` on Linux, so INI tweaks are never applied there. They were left untouched. If Linux ini baking is ever enabled, the bake's final `.baked → <ini>` copy and the reconcile's read of `<ini>` need `writePathsFor`/`readPathFor` too.
+
+Probe a prefix for case duplicates with `find "<pfx>/drive_c/users/steamuser/AppData/Local" "<pfx>/drive_c/users/steamuser/Documents/My Games" -maxdepth 2 -type f | awk '{l=tolower($0); c[l]++} END{for(k in c) if(c[k]>1) print k}'`. On 2026-12-01 only Skyrim SE had any (`Plugins.txt`, `Skyrim.INI`).
+
+**Cleanup on an install that hit it:** after the fix is running, the copies converge on the next write (plugin lists on any change, inis on the next profile switch or purge). To check by hand, `cmp` the two files, and for the plugin list look for `*` on every enabled line.
+
+---
+
 ## What we've learned the hard way
 
 These are the non-obvious things that cost real time during the 2026-05-08 merge, written down so they don't cost the same time twice.

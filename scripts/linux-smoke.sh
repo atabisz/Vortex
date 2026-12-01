@@ -266,6 +266,31 @@ for spec in modActivation:2 index:2 eventHandlers:1; do
   fi
 done
 
+# §23 — Plugin lists and inis follow the game's casing (every site that reads or writes them)
+section 23 "Plugin lists and inis follow the game's casing"
+for helper in src/renderer/src/util/caseVariants.ts extensions/local-gamesettings/src/util/caseVariants.ts; do
+  if [[ -f "$helper" ]]; then
+    probe "$helper present" PASS
+  else
+    probe "$helper present" FAIL "plugins.txt / Skyrim.ini and the game's casing drift apart (playbook §23)"
+  fi
+done
+# expected call counts: PluginPersistor = import + 2 write sites + 3 read sites; sync = import + 2;
+# ini_prep = import + backups + purge; local-gamesettings = import + the profile-to-game copy
+for spec in "src/renderer/src/extensions/gamebryo_plugin_management/util/PluginPersistor.ts:6" \
+  "src/renderer/src/extensions/profile_management/sync.ts:3" \
+  "src/renderer/src/extensions/ini_prep/index.ts:3" \
+  "extensions/local-gamesettings/src/index.ts:2"; do
+  f=${spec%%:*}
+  want=${spec##*:}
+  hits=$(grep -cE "readPathFor|writePathsFor" "$f" 2>/dev/null || true)
+  if [[ "${hits:-0}" -ge "$want" ]]; then
+    probe "$f resolves the file's casing" PASS
+  else
+    probe "$f resolves the file's casing" FAIL "a literal plugins.txt or ini path is back (playbook §23)"
+  fi
+done
+
 # §14 — dart-sass not in beforePack deletion list
 section 14 "dart-sass survives beforePack"
 if grep -qE '^\s*"sass",' src/main/electron-builder.config.cjs 2>/dev/null; then

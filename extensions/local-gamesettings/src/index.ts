@@ -4,6 +4,7 @@ import { fs, log, selectors, types, util } from "@nexusmods/vortex-api";
 import PromiseBB from "bluebird";
 import * as Redux from "redux";
 
+import { writePathsFor } from "./util/caseVariants";
 import {
   backupPath,
   gameSettingsFiles,
@@ -61,8 +62,14 @@ function copyGameSettings(
       })
       .then(() =>
         copyType.endsWith("Glo")
-          ? fs
-              .copyAsync(source, destinationOrig, { noSelfCopy: true })
+          ? // every casing of the game's ini gets the profile's settings (Linux; see caseVariants)
+            PromiseBB.resolve()
+              .then(() => writePathsFor(destinationOrig))
+              .then((targets) =>
+                PromiseBB.each(targets, (target) =>
+                  fs.copyAsync(source, target, { noSelfCopy: true }),
+                ),
+              )
               .then(() =>
                 fs.copyAsync(source, destinationOrig + ".baked", {
                   noSelfCopy: true,

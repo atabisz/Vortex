@@ -9,6 +9,7 @@ import { log } from "../../logging";
 import type { IExtensionApi, IExtensionContext } from "../../types/IExtensionContext";
 import type { IProfile, IState } from "../../types/IState";
 import type { ITestResult } from "../../types/ITestResult";
+import { readPathFor, writePathsFor } from "../../util/caseVariants";
 import { UserCanceled } from "../../util/CustomErrors";
 import deepMerge from "../../util/deepMerge";
 import { disableErrorReport } from "../../util/errorHandling";
@@ -51,13 +52,15 @@ async function ensureIniBackups(
   discovery: IDiscoveryResult,
 ): Promise<void> {
   const steamEntry = await getSteamEntry(discovery);
-  return PromiseBB.map(await iniFiles(gameMode, discovery, steamEntry), (file) => {
+  return PromiseBB.map(await iniFiles(gameMode, discovery, steamEntry), async (file) => {
     const backupFile = file + ".base";
     const bakedFile = file + ".baked";
+    // on Linux the game's own casing (`Skyrim.INI`) may be the copy that exists
+    const onDisk = await readPathFor(file);
     return PromiseBB.map([backupFile, bakedFile], (copy) =>
       fs.statAsync(copy).catch(() =>
         fs
-          .copyAsync(file, copy, { noSelfCopy: true })
+          .copyAsync(onDisk, copy, { noSelfCopy: true })
           .then(() => fs.makeFileWritableAsync(copy))
           .catch((copyErr) => {
             if (copyErr.code === "ENOENT") {
@@ -307,7 +310,13 @@ async function purgeChanges(t: TFunction, gameMode: string, discovery: IDiscover
       .copyAsync(iniFileName + ".base", iniFileName + ".baked", {
         noSelfCopy: true,
       })
-      .then(() => fs.copyAsync(iniFileName + ".base", iniFileName, { noSelfCopy: true }))
+      // every casing of the ini on disk, so none is left holding the tweaks (Linux)
+      .then(() => writePathsFor(iniFileName))
+      .then((targets) =>
+        PromiseBB.each(targets, (target) =>
+          fs.copyAsync(iniFileName + ".base", target, { noSelfCopy: true }),
+        ),
+      )
       .catch((err) => {
         if (err.code !== "ENOENT") {
           return PromiseBB.reject(err);
@@ -515,3 +524,6 @@ function main(context: IExtensionContext) {
 }
 
 export default main;
+
+// exported for tests
+export { ensureIniBackups, purgeChanges };

@@ -3,6 +3,7 @@ import * as path from "path";
 import { getErrorCode } from "@vortex/shared";
 import PromiseBB from "bluebird";
 
+import { readPathFor, writePathsFor } from "../../util/caseVariants";
 import { UserCanceled } from "../../util/CustomErrors";
 import * as fs from "../../util/fs";
 import { copyFileAtomic } from "../../util/fsAtomic";
@@ -19,7 +20,10 @@ export function syncToProfile(
     .then(() =>
       PromiseBB.map(sourceFiles, (filePath: string) => {
         const destPath = path.join(profilePath, path.basename(filePath));
-        return copyFileAtomic(filePath, destPath)
+        // on Linux the game may keep the file under its own casing (`Plugins.txt`)
+        return PromiseBB.resolve()
+          .then(() => readPathFor(filePath))
+          .then((onDisk) => copyFileAtomic(onDisk, destPath))
           .catch(UserCanceled, () => {
             log("warn", "user canceled profile sync. That's not great...");
           })
@@ -47,7 +51,11 @@ export function syncFromProfile(
   log("debug", "sync from profile", { profilePath, sourceFiles });
   return PromiseBB.map(sourceFiles, (filePath: string) => {
     const srcPath = path.join(profilePath, path.basename(filePath));
-    return copyFileAtomic(srcPath, filePath)
+    // every casing of the file on disk gets the profile's copy, or a stale one beside it can be
+    // what the game reads (Linux; on Windows there is only ever the one)
+    return PromiseBB.resolve()
+      .then(() => writePathsFor(filePath))
+      .then((targets) => PromiseBB.each(targets, (target) => copyFileAtomic(srcPath, target)))
       .catch(UserCanceled, () => {
         log("warn", "user canceled profile sync. That's not great...");
       })
