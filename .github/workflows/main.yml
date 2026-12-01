@@ -115,7 +115,7 @@ jobs:
         run: node -e "require('fs').appendFileSync(process.env.GITHUB_ENV, 'npm_config_devdir=' + require('path').join(require('os').homedir(), '.node-gyp-cache') + '\n')"
 
       - name: Cache native build headers
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.node-gyp-cache
@@ -153,7 +153,7 @@ jobs:
         run: node scripts/verify-addons.cjs
 
       - name: Cache DuckDB extensions
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: src/main/build/duckdb-extensions
           key: duckdb-ext-${{ runner.os }}-${{ hashFiles('pnpm-workspace.yaml', 'scripts/duckdb-extensions.json') }}
@@ -164,7 +164,7 @@ jobs:
       # holds the database nx 23 indexes cache entries in; without it every entry in .nx/cache
       # is ignored and all tasks re-run.
       - name: Cache nx tasks
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             .nx/cache

@@ -26,7 +26,7 @@ jobs:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: "recursive"
 
@@ -43,7 +43,7 @@ jobs:
         uses: pnpm/action-setup@v5
 
       - name: Use Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: ${{ steps.node-version.outputs.NODE_VERSION }}
           cache: "pnpm"
@@ -68,7 +68,7 @@ jobs:
         run: node -e "require('fs').appendFileSync(process.env.GITHUB_ENV, 'npm_config_devdir=' + require('path').join(require('os').homedir(), '.node-gyp-cache') + '\n')"
 
       - name: Cache native build headers
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.node-gyp-cache
@@ -104,7 +104,7 @@ jobs:
       # app-builder fetches appimagetool etc. from GitHub release assets on every run; a CDN
       # blip there ("status code 618") failed run 46569100612. Cache what it downloads.
       - name: Cache electron-builder tools
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/electron-builder
           key: electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -145,7 +145,7 @@ jobs:
 
       - name: Create GitHub Release (version tag)
         if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             ./dist/vortex-setup.AppImage
@@ -166,7 +166,7 @@ jobs:
 
       - name: Create GitHub Release (master rolling)
         if: github.ref_type == 'branch'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: latest-linux
           files: |

@@ -19,7 +19,7 @@ jobs:
       image: archlinux/archlinux:base-devel
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install namcap
         run: pacman -Sy --noconfirm namcap
