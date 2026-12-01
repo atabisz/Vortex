@@ -101,6 +101,15 @@ jobs:
           STAMP=$(date -u +%Y%m%d%H%M)
           echo "VORTEX_VERSION=${BASE_VERSION}.${STAMP}" >> "$GITHUB_ENV"
 
+      # app-builder fetches appimagetool etc. from GitHub release assets on every run; a CDN
+      # blip there ("status code 618") failed run 46569100612. Cache what it downloads.
+      - name: Cache electron-builder tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron-builder
+          key: electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: electron-builder-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build AppImage and deb
         run: pnpm run package:nosign
 
