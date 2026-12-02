@@ -120,8 +120,6 @@ jobs:
       # PRs, but that also masks hard failures (e.g. the app build aborting
       # before Playwright starts). A missing report directory is the signature
       # of such a failure - surface it explicitly.
-      # Fork: upstream encrypts the report with E2E_ARTIFACT_PASSWORD before
-      # upload; this fork has no such secret, so the report uploads as-is.
       - name: Verify the test run produced a report
         shell: bash
         run: |
@@ -130,18 +128,48 @@ jobs:
             exit 1
           fi
 
-      - name: Upload test report
+      # As upstream: artifacts on this public repo are downloadable by any GitHub user, and
+      # Playwright traces capture the app's environment, so encrypt before upload.
+      # Fork: fail rather than upload plaintext if the secret is unset (an empty -p would
+      # also make 7z prompt for a password and stall the job).
+      - name: Encrypt test report
         if: always() && hashFiles('packages/e2e/playwright-report/**') != ''
+        shell: bash
+        env:
+          E2E_ARTIFACT_PASSWORD: ${{ secrets.E2E_ARTIFACT_PASSWORD }}
+        run: |
+          if [ -z "$E2E_ARTIFACT_PASSWORD" ]; then
+            echo "::error::E2E_ARTIFACT_PASSWORD is not set; refusing to upload the report unencrypted."
+            exit 1
+          fi
+          7z a -p"$E2E_ARTIFACT_PASSWORD" -mhe=on playwright-report.7z ./packages/e2e/playwright-report/
+
+      - name: Upload test report
+        if: always() && hashFiles('playwright-report.7z') != ''
         uses: actions/upload-artifact@v7
         with:
           name: e2e-report-${{ matrix.os }}
           retention-days: 14
-          path: packages/e2e/playwright-report/
+          path: playwright-report.7z
+          if-no-files-found: error
+
+      - name: Encrypt test results
+        if: failure() && hashFiles('packages/e2e/test-results/**') != ''
+        shell: bash
+        env:
+          E2E_ARTIFACT_PASSWORD: ${{ secrets.E2E_ARTIFACT_PASSWORD }}
+        run: |
+          if [ -z "$E2E_ARTIFACT_PASSWORD" ]; then
+            echo "::error::E2E_ARTIFACT_PASSWORD is not set; refusing to upload test results unencrypted."
+            exit 1
+          fi
+          7z a -p"$E2E_ARTIFACT_PASSWORD" -mhe=on test-results.7z ./packages/e2e/test-results/
 
       - name: Upload test results
-        if: failure() && hashFiles('packages/e2e/test-results/**') != ''
+        if: failure() && hashFiles('test-results.7z') != ''
         uses: actions/upload-artifact@v7
         with:
           name: e2e-results-${{ matrix.os }}
           retention-days: 7
-          path: packages/e2e/test-results/
+          path: test-results.7z
+          if-no-files-found: error
