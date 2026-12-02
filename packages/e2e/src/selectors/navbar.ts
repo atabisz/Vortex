@@ -27,9 +27,6 @@ export class NavBar {
     this.preferencesLink = page.getByRole("button", { name: "Preferences", exact: true }).first();
     this.profilesLink = page.getByRole("button", { name: "Profiles", exact: true }).first();
     this.modsLink = page.getByText("Mods", { exact: true }).first();
-    this.gamesLink = page.locator('a[href="#/games"]').first();
-    this.homeLink = page.locator(".main-nav-sidebar a").first();
-    this.extensionsLink = page.getByText("Extensions", { exact: true }).first();
     this.applyButton = page.getByTestId("menu-apply");
   }
 }
