@@ -87,6 +87,15 @@ jobs:
       - name: Install Playwright
         run: pnpm -F @vortex/e2e exec playwright install chromium
 
+      # Electron 42+ no longer downloads its binary on postinstall; require("electron")
+      # fetches it on first use instead. Without this, the first parallel workers race
+      # to download into the same dist/ and spawn it half-written (ETXTBSY on Linux,
+      # "Process failed to launch!" on Windows). Matches upstream's step. Must run
+      # before the sandbox fix below, which looks for chrome-sandbox in that dist/.
+      # https://www.electronjs.org/blog/electron-42-0#electron-no-longer-downloads-itself-via-postinstall-script
+      - name: Pre-warm electron
+        run: pnpm -F @vortex/e2e exec install-electron
+
       # Fix chrome-sandbox permissions for Electron on Linux
       # The SUID sandbox requires the binary to be owned by root with mode 4755
       - name: Fix Chrome sandbox permissions
