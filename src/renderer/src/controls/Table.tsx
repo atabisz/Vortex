@@ -184,6 +184,7 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
   private mNextVisibility: { [id: string]: boolean } = {};
   private mDelayedVisibility: { [id: string]: boolean } = {};
   private mDelayedVisibilityTimer: NodeJS.Timeout;
+  private mScrollRetryTimer: NodeJS.Timeout = null;
   private mProxyHeaderRef: HTMLElement;
   private mVisibleHeaderRef: HTMLElement;
   private mHeaderUpdateDebouncer: Debouncer;
@@ -279,6 +280,9 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
     this.detachScrollListeners();
     this.mMounted = false;
     this.mColumnReportDebouncer.clear();
+    // a pending scroll-to retry would otherwise measure a table that is gone
+    clearTimeout(this.mScrollRetryTimer);
+    this.mScrollRetryTimer = null;
   }
 
   public UNSAFE_componentWillReceiveProps(newProps: IProps) {
@@ -1290,7 +1294,7 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
     if (targetPos !== undefined && targetPos !== scroller.scrollTop) {
       if (smooth) {
         smoothScroll(scroller, targetPos, SuperTable.SCROLL_DURATION).then((cont: boolean) =>
-          cont && iterations > 0
+          cont && iterations > 0 && this.mMounted
             ? this.scrollToItem(item, false, iterations - 1)
             : PromiseBB.resolve(),
         );
@@ -1301,7 +1305,9 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
           // workaround: since we're not rendering off-screen rows it's possible for row heights to
           //  change as we scroll and then the offset we calculated might not be in the visible
           //  range after all.
-          setTimeout(() => {
+          clearTimeout(this.mScrollRetryTimer);
+          this.mScrollRetryTimer = setTimeout(() => {
+            this.mScrollRetryTimer = null;
             this.scrollToItem(item, smooth, iterations - 1);
           }, 100);
         }

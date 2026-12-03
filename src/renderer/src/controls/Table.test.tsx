@@ -262,6 +262,25 @@ describe("SuperTable scroll-to", () => {
     expect(pane.scrollTop).toBe(940 - 500 + 100);
     unmount();
   });
+
+  // The retry once fired after the test environment was gone and threw on `document`.
+  it("drops its pending scroll retry when unmounted", async () => {
+    const { container, pane, unmount } = renderTable(false);
+    layOutRows(pane, await rowsOf(container));
+    vi.useFakeTimers();
+    try {
+      listeners.get("test-scroll-to")("c");
+      unmount();
+      pane.scrollTop = 0;
+
+      vi.runOnlyPendingTimers();
+
+      // a retry would have scrolled the pane back to the row
+      expect(pane.scrollTop).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("SuperTable scroller boundaries", () => {
