@@ -86,7 +86,7 @@ test.describe("Dashboard - Getting Started Videos", () => {
       // what the hit test finds there so the cover can be identified and fixed.
       const hit = await dashboard.introductionVideo.evaluate((card) => {
         const r = card.getBoundingClientRect();
-        const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        const el = card.ownerDocument.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
         return el === null ? "nothing" : card.contains(el) ? "card" : el.outerHTML.slice(0, 200);
       });
       console.log(`video card hit test: ${hit}`);
