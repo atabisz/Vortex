@@ -253,6 +253,15 @@ async function launchVortexApp(
   return app;
 }
 
+/** False when either credential env var is unset (the getters throw then). */
+function hasCredentials(user: NexusUser): boolean {
+  try {
+    return user.username !== "" && user.password !== "";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Playwright test with Vortex fixtures.
  *
@@ -287,6 +296,12 @@ export const test = base.extend<VortexTestFixtures & VortexOptions, VortexWorker
 
       const instance: WorkerAuthSnapshots = {
         get(user: NexusUser, testInfo: TestInfo): Promise<AuthSnapshot> {
+          // Fork-only: skip, rather than fail, a test that needs a Nexus login
+          // when its account's credentials aren't set. The fork's CI has no
+          // Nexus test accounts, by choice.
+          if (!hasCredentials(user)) {
+            testInfo.skip(true, "Nexus test account credentials are not set");
+          }
           const key = user.username;
 
           const cached = snapshots.get(key);
