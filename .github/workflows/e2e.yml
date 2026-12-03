@@ -19,8 +19,9 @@ jobs:
           - os: ubuntu-latest
 
     runs-on: ${{ matrix.os }}
-    # E2E aren't stable yet. Windows takes too long to execute, Linux is experimental
-    continue-on-error: true
+    # Fork: no job-level continue-on-error (upstream has one), so a test failure
+    # turns the run red. The test steps keep theirs so the reports still upload;
+    # "Fail on test failures" below decides the job's result.
     timeout-minutes: 60
 
     steps:
@@ -165,6 +166,26 @@ jobs:
           retention-days: 14
           path: playwright-report.7z
           if-no-files-found: error
+
+      # Fork: the test steps' continue-on-error hides failing tests, so read the
+      # JUnit totals and fail here. A test that passed on its retry counts as a
+      # pass. Placed before the results upload, whose if: failure() it triggers.
+      - name: Fail on test failures
+        shell: bash
+        run: |
+          f=packages/e2e/test-results/junit.xml
+          if [ ! -f "$f" ]; then
+            echo "::error::No JUnit results at $f."
+            exit 1
+          fi
+          root=$(grep -m1 -o '<testsuites[^>]*>' "$f")
+          failures=$(sed -n 's/.* failures="\([0-9]*\)".*/\1/p' <<<"$root")
+          errors=$(sed -n 's/.* errors="\([0-9]*\)".*/\1/p' <<<"$root")
+          echo "JUnit totals: $root"
+          if [ "${failures:-missing}" != "0" ] || [ "${errors:-0}" != "0" ]; then
+            echo "::error::E2E tests failed: failures=${failures:-missing} errors=${errors:-0}."
+            exit 1
+          fi
 
       - name: Encrypt test results
         if: failure() && hashFiles('packages/e2e/test-results/**') != ''
