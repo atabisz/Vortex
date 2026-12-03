@@ -84,12 +84,18 @@ test.describe("Dashboard - Getting Started Videos", () => {
       // A forced click at the card's coordinates never reached its onClick (run
       // 47036762689), so something covers it; dispatch to the card directly. Log
       // what the hit test finds there so the cover can be identified and fixed.
-      const hit = await dashboard.introductionVideo.evaluate((card) => {
-        const r = card.getBoundingClientRect();
-        const el = card.ownerDocument.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-        return el === null ? "nothing" : card.contains(el) ? "card" : el.outerHTML.slice(0, 200);
-      });
-      console.log(`video card hit test: ${hit}`);
+      // A string expression, because this package has no DOM types for a callback.
+      const box = await dashboard.introductionVideo.boundingBox();
+      if (box !== null) {
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        const hit: unknown = await vortexWindow.evaluate(
+          `(() => { const el = document.elementFromPoint(${x}, ${y});
+            return el === null ? "nothing" : el.closest(".onboarding-card") !== null
+              ? "card" : el.outerHTML.slice(0, 200); })()`,
+        );
+        console.log(`video card hit test: ${String(hit)}`);
+      }
       await dashboard.introductionVideo.dispatchEvent("click");
       await expect(dashboard.videoOverlay).toBeVisible({ timeout: Timeouts.NETWORK });
       await expect(dashboard.videoCloseButton).toBeVisible();
