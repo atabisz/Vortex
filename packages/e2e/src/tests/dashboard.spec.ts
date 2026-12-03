@@ -2,11 +2,25 @@
  * Dashboard tests — Tier 1 automation.
  * Covers test cases: #2.1A - #2.18A
  */
+import type { Page } from "@playwright/test";
+
 import { test, expect } from "../fixtures/vortex-app";
 import { Timeouts } from "../helpers/timeouts";
 import { DashboardPage } from "../selectors/dashboard";
+import { NavBar } from "../selectors/navbar";
+
+// Vortex starts on Games, not the Dashboard, since 441ea7f05 (v2.11.0), so open
+// the Dashboard first. Fork-only fix: drop it once upstream's spec does the same.
+async function openDashboard(page: Page): Promise<void> {
+  await new NavBar(page).homeLink.click();
+  await expect(page.locator("#page-dashboard")).toBeVisible({ timeout: 5000 });
+}
 
 test.describe("Dashboard", () => {
+  test.beforeEach(async ({ vortexWindow }) => {
+    await openDashboard(vortexWindow);
+  });
+
   test('"Lets get you setup" area is visible on fresh dashboard', async ({ vortexWindow }) => {
     await test.step("Verify dashboard has content", async () => {
       const bodyText = await vortexWindow.locator("body").innerText();
@@ -49,6 +63,10 @@ test.describe("Dashboard", () => {
 });
 
 test.describe("Dashboard - Getting Started Videos", () => {
+  test.beforeEach(async ({ vortexWindow }) => {
+    await openDashboard(vortexWindow);
+  });
+
   test("getting started section is present", async ({ vortexWindow }) => {
     const dashboard = new DashboardPage(vortexWindow);
 
