@@ -113,6 +113,28 @@ test.describe("Dashboard - Getting Started Videos", () => {
             }); })()`,
         );
         console.log(`dashboard layout: ${String(layout)}`);
+        // Temporary: is the animation clock advancing (CI artefact), or are the
+        // transitions restarting (real bug)? Count frames over 500ms, then sample
+        // each dashlet's transitions twice, 2s apart.
+        const animState = `(async () => {
+            let frames = 0; const t0 = performance.now();
+            await new Promise((done) => { const tick = () => { frames++;
+              if (performance.now() - t0 < 500) requestAnimationFrame(tick); else done(); };
+              requestAnimationFrame(tick); setTimeout(done, 1500); });
+            return JSON.stringify({
+              visibility: document.visibilityState, focus: document.hasFocus(), frames500ms: frames,
+              now: Math.round(performance.now()),
+              timeline: Math.round(document.timeline.currentTime ?? -1),
+              items: [...document.querySelectorAll("#page-dashboard .packery-item")].map((e) => {
+                const b = e.getBoundingClientRect();
+                return e.id + " x=" + Math.round(b.x) + " y=" + Math.round(b.y) + " anims="
+                  + e.getAnimations().map((a) => a.transitionProperty + ":" + a.playState
+                    + "@" + Math.round(a.currentTime ?? -1)).join("|");
+              }),
+            }); })()`;
+        console.log(`dashboard animations A: ${String(await vortexWindow.evaluate(animState))}`);
+        await vortexWindow.waitForTimeout(2000);
+        console.log(`dashboard animations B: ${String(await vortexWindow.evaluate(animState))}`);
       }
       await dashboard.introductionVideo.dispatchEvent("click");
       await expect(dashboard.videoOverlay).toBeVisible({ timeout: Timeouts.NETWORK });
