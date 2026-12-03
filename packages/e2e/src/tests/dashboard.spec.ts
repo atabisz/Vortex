@@ -78,18 +78,18 @@ test.describe("Dashboard - Getting Started Videos", () => {
   test("video player popup can be closed", async ({ vortexWindow }) => {
     const dashboard = new DashboardPage(vortexWindow);
 
-    if (await dashboard.introductionVideo.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await test.step("Open video", async () => {
-        // A drag-handle overlay intercepts pointer events
-        await dashboard.introductionVideo.click({ force: true });
-        await expect(dashboard.videoCloseButton).toBeVisible({ timeout: Timeouts.NETWORK });
-      });
+    await expect(dashboard.introductionVideo).toBeVisible({ timeout: 5000 });
 
-      await test.step("Close video", async () => {
-        if (await dashboard.videoCloseButton.isVisible({ timeout: 3000 }).catch(() => false)) {
-          await dashboard.videoCloseButton.click();
-        }
-      });
-    }
+    await test.step("Open video", async () => {
+      // A drag-handle overlay intercepts pointer events
+      await dashboard.introductionVideo.click({ force: true });
+      await expect(dashboard.videoOverlay).toBeVisible({ timeout: Timeouts.NETWORK });
+      await expect(dashboard.videoCloseButton).toBeVisible();
+    });
+
+    await test.step("Close video", async () => {
+      await dashboard.videoCloseButton.click();
+      await expect(dashboard.videoOverlay).toBeHidden({ timeout: 5000 });
+    });
   });
 });

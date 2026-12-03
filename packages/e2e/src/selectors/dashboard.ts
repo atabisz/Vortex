@@ -8,6 +8,7 @@ export class DashboardPage {
   readonly doneButton: Locator;
   readonly getStartedSection: Locator;
   readonly introductionVideo: Locator;
+  readonly videoOverlay: Locator;
   readonly videoCloseButton: Locator;
 
   constructor(page: Page) {
@@ -17,10 +18,10 @@ export class DashboardPage {
     this.customiseButton = page.getByText(/customi[sz]e/i).first();
     this.doneButton = page.getByText(/done/i).first();
     this.getStartedSection = page.getByText(/get.*started|introduction/i).first();
-    this.introductionVideo = page.getByText(/getting started|introduction video/i).first();
-    // The close button in the video modal/overlay
-    this.videoCloseButton = page
-      .locator('.modal .close, [class*="video"] [class*="close"]')
-      .first();
+    // First card of the "Get Started" dashlet; clicking it opens the video in an
+    // instructions overlay. Fork: the old text/.modal selectors matched nothing.
+    this.introductionVideo = page.locator(".dashlet-onboarding .onboarding-card").first();
+    this.videoOverlay = page.locator(".instructions-overlay").first();
+    this.videoCloseButton = page.locator(".instructions-overlay-buttons .btn-embed").last();
   }
 }
