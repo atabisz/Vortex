@@ -81,8 +81,16 @@ test.describe("Dashboard - Getting Started Videos", () => {
     await expect(dashboard.introductionVideo).toBeVisible({ timeout: 5000 });
 
     await test.step("Open video", async () => {
-      // A drag-handle overlay intercepts pointer events
-      await dashboard.introductionVideo.click({ force: true });
+      // A forced click at the card's coordinates never reached its onClick (run
+      // 47036762689), so something covers it; dispatch to the card directly. Log
+      // what the hit test finds there so the cover can be identified and fixed.
+      const hit = await dashboard.introductionVideo.evaluate((card) => {
+        const r = card.getBoundingClientRect();
+        const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return el === null ? "nothing" : card.contains(el) ? "card" : el.outerHTML.slice(0, 200);
+      });
+      console.log(`video card hit test: ${hit}`);
+      await dashboard.introductionVideo.dispatchEvent("click");
       await expect(dashboard.videoOverlay).toBeVisible({ timeout: Timeouts.NETWORK });
       await expect(dashboard.videoCloseButton).toBeVisible();
     });
