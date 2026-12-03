@@ -91,10 +91,28 @@ test.describe("Dashboard - Getting Started Videos", () => {
         const y = box.y + box.height / 2;
         const hit: unknown = await vortexWindow.evaluate(
           `(() => { const el = document.elementFromPoint(${x}, ${y});
-            return el === null ? "nothing" : el.closest(".onboarding-card") !== null
-              ? "card" : el.outerHTML.slice(0, 200); })()`,
+            if (el === null) return "nothing";
+            if (el.closest(".onboarding-card") !== null) return "card";
+            const owner = el.closest(".packery-item, .fixed-item, .stamp");
+            return (owner === null ? "no dashlet" : "dashlet " + owner.id) + ": "
+              + el.outerHTML.slice(0, 120); })()`,
         );
-        console.log(`video card hit test: ${String(hit)}`);
+        console.log(`video card hit test at (${x}, ${y}): ${String(hit)}`);
+        // Temporary: where the grid put each dashlet, to diagnose the overlap above.
+        const layout: unknown = await vortexWindow.evaluate(
+          `(() => { const r = (e) => { const b = e.getBoundingClientRect();
+              return [b.x, b.y, b.width, b.height].map(Math.round).join(","); };
+            const grid = document.querySelector("#page-dashboard .packery-item")?.parentElement;
+            return JSON.stringify({
+              viewport: window.innerWidth + "x" + window.innerHeight,
+              grid: grid ? r(grid) : null,
+              items: [...document.querySelectorAll(
+                "#page-dashboard .packery-item, #page-dashboard .fixed-item, #page-dashboard .stamp")]
+                .map((e) => e.id + " [" + e.className + "] style=" + (e.getAttribute("style") ?? "")
+                  + " rect=" + r(e)),
+            }); })()`,
+        );
+        console.log(`dashboard layout: ${String(layout)}`);
       }
       await dashboard.introductionVideo.dispatchEvent("click");
       await expect(dashboard.videoOverlay).toBeVisible({ timeout: Timeouts.NETWORK });
