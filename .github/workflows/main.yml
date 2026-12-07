@@ -8,12 +8,7 @@ on:
       - "packaging/**"
       - "*.md"
   pull_request:
-<<<<<<< HEAD
     branches: [master]
-=======
-    branches:
-      [master, release/*, integration/*, task/laz-*, fix/laz-*, task/mod-*, fix/mod-*, feat/mod-*]
->>>>>>> v2.12.0
   workflow_dispatch:
 
 concurrency:
