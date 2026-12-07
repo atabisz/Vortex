@@ -6,6 +6,7 @@ import type { GameSource } from "../types/GameSource";
 import type { IDiscoveryResult } from "../types/IDiscoveryResult";
 import type { IGameStored } from "../types/IGameStored";
 import GameRow from "../views/GameRow";
+import type { IGameSection } from "./GameCard";
 
 interface IGamesListProps {
   t: TFunction;
@@ -13,13 +14,19 @@ interface IGamesListProps {
   type: string;
   gameMode: string;
   discoveredGames: { [id: string]: IDiscoveryResult };
+<<<<<<< HEAD
   /**
    * The store the detected-games response matched each game on, by game id, named until
    * discovery finds the game and names the store itself.
    */
+=======
+  /** The store each game was detected on, by internal id, for its row to name. */
+>>>>>>> v2.12.0
   detectedStores?: Record<string, string>;
   /** Which Games page list the rows are in, recorded for the app_game_manage event. */
   source?: GameSource;
+  /** The Games page section the rows are in, for their analytics. */
+  section: IGameSection;
   onRefreshGameInfo: (gameId: string) => PromiseLike<void>;
   onBrowseGameLocation: (gameId: string) => PromiseLike<void>;
 }
@@ -32,6 +39,7 @@ export const GamesList = ({
   discoveredGames,
   detectedStores,
   source,
+  section,
   onRefreshGameInfo,
   onBrowseGameLocation,
 }: IGamesListProps) => (
@@ -43,6 +51,7 @@ export const GamesList = ({
         discovery={discoveredGames[game.id]}
         game={game}
         key={game.id}
+        section={section}
         source={source}
         t={t}
         type={type}

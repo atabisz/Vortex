@@ -1,10 +1,14 @@
+<<<<<<< HEAD
 import { NexusGameDomain, NexusGameId } from "@vortex/shared";
+=======
+import { NexusGameDomain, NexusGameId, VortexGameId } from "@vortex/shared";
+>>>>>>> v2.12.0
 import { assert, describe, it, expect, afterEach } from "vitest";
 
 import type { IGame } from "@/types/IGame";
 import type { IGameStore } from "@/types/IGameStore";
 import type { IGameStoreEntry } from "@/types/IGameStoreEntry";
-import type { ITierZeroGame } from "@/types/IState";
+import type { IState, ITierZeroGame } from "@/types/IState";
 import local from "@/util/local";
 
 import {
@@ -12,8 +16,10 @@ import {
   isTierZeroGame,
   makeTierZeroGame,
   synthesizePersistedTierZeroGames,
+  tierZeroGameFor,
   unregisterTierZeroGame,
 } from "./tierZero";
+import { tierZeroGameId } from "./tierZeroGameId";
 
 const $ = local<{ gameModeManager: { gameStores: IGameStore[] } | undefined }>(
   "gamemode-management",
@@ -32,7 +38,7 @@ function makeEntry(overrides: Partial<ITierZeroGame> = {}): ITierZeroGame {
 
 function makeKnownGame(id: string, overrides: Partial<IGame> = {}): IGame {
   return {
-    id,
+    id: VortexGameId(id),
     name: "Known Game",
     queryModPath: () => ".",
     executable: () => "game.exe",
@@ -65,6 +71,26 @@ afterEach(() => {
   // the provenance set is module-level; drop what a test registered so the
   // next test starts clean
   unregisterTierZeroGame(NexusGameId(1234));
+<<<<<<< HEAD
+=======
+});
+
+describe("tierZeroGameFor", () => {
+  const stateWith = (entry: ITierZeroGame) =>
+    ({
+      persistent: { gameMode: { tier0: { [entry.gameId]: entry } } },
+    }) as unknown as IState;
+
+  it("joins the registered id to the persisted entry", () => {
+    const entry = makeEntry();
+    expect(tierZeroGameFor(stateWith(entry), tierZeroGameId(entry.gameId))).toBe(entry);
+  });
+
+  it("does not match the entry's domain", () => {
+    const entry = makeEntry();
+    expect(tierZeroGameFor(stateWith(entry), VortexGameId("somegame"))).toBeUndefined();
+  });
+>>>>>>> v2.12.0
 });
 
 describe("makeTierZeroGame", () => {
@@ -72,7 +98,9 @@ describe("makeTierZeroGame", () => {
     const game = makeTierZeroGame(makeEntry());
     assert(game);
 
-    expect(game.id).toBe("somegame");
+    expect(game.id).toBe("tier-0-1234");
+    // the domain is data on the game, never derived from the id
+    expect(game.details?.nexusPageId).toBe("somegame");
     expect(game.name).toBe("Some Game");
     expect(game.queryModPath("C:\\Games\\SomeGame")).toBe(".");
     expect(game.requiredFiles).toEqual([]);
@@ -269,7 +297,7 @@ describe("synthesizePersistedTierZeroGames", () => {
     );
 
     expect(added).toHaveLength(1);
-    expect(added[0].map((game) => game.id)).toEqual(["somegame", "othergame"]);
+    expect(added[0].map((game) => game.id)).toEqual(["tier-0-1234", "tier-0-2345"]);
   });
 
   it("skips domains owned by a loaded extension game", () => {
@@ -309,7 +337,11 @@ describe("synthesizePersistedTierZeroGames", () => {
 
     expect(added).toHaveLength(1);
     expect(added[0]).toHaveLength(1);
+<<<<<<< HEAD
     expect(added[0][0].id).toBe("somegame");
+=======
+    expect(added[0][0].id).toBe("tier-0-1234");
+>>>>>>> v2.12.0
     expect(isTierZeroGame(NexusGameId(2345))).toBe(false);
   });
 

@@ -14,12 +14,14 @@ Project and coding documentation. To set up and build Vortex, start with
 
 - [DEBUGGING-GUIDE.md](DEBUGGING-GUIDE.md) - VS Code debugging, log files, DevTools, Redux DevTools, performance
 - [error-reporting/](error-reporting/README.md) - How errors are captured, filtered, fingerprinted and exported
+- [investigation/state-store-key-order-corruption.md](investigation/state-store-key-order-corruption.md) - Mod and download records vanishing because of out-of-order leveldb keys (LAZ-978)
 
 ## Writing code
 
 - [frontend.md](frontend.md) - Renderer conventions: React, types, props, styling, icons, accessibility
 - [state.md](state.md) - Renderer Redux state: the hives, writing and registering a reducer, verifiers, the deprecated `storeHelper` helpers
-- [testing.md](testing.md) - Running tests, component-test selectors, mocking `vortex-api` in extension tests
+- [typescript.md](typescript.md) - TS 7 as the default compiler, the pnpmfile hook that gives library users TS 6, and editor setup
+- [testing.md](testing.md) - Running tests, component-test selectors, keeping React `act()` warnings out, mocking `vortex-api` in extension tests
 - [design-system/page-migration.md](design-system/page-migration.md) - Converting a legacy `MainPage` to the new `Page` layout
 - [I18N_MIGRATION_GUIDE.md](I18N_MIGRATION_GUIDE.md) - Namespaces, key format, using `t` correctly
 - [I18N_STATUS.md](I18N_STATUS.md) - Migration progress by namespace

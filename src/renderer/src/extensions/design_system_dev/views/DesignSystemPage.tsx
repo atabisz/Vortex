@@ -10,8 +10,11 @@ import { AlertDemo } from "@/ui/components/alert/Alert.demo";
 import { BadgesDemo } from "@/ui/components/badges/Badges.demo";
 import { BulletDemo } from "@/ui/components/bullet/Bullet.demo";
 import { ButtonDemo } from "@/ui/components/button/Button.demo";
+import { CompareSliderDemo } from "@/ui/components/compare_slider/CompareSlider.demo";
 import { ContextMenuDemo } from "@/ui/components/context_menu/ContextMenu.demo";
 import { DropdownDemo } from "@/ui/components/dropdown/Dropdown.demo";
+import { EndorseButtonDemo } from "@/ui/components/endorse_button/EndorseButton.demo";
+import { FeedbackModalDemo } from "@/ui/components/feedback_modal/FeedbackModal.demo";
 import { FileTreeDemo } from "@/ui/components/file_tree/FileTree.demo";
 import { CheckboxFieldDemo } from "@/ui/components/form/checkbox_field/CheckboxField.demo";
 import { RadioGroupFieldDemo } from "@/ui/components/form/radio_group_field/RadioGroupField.demo";
@@ -25,11 +28,13 @@ import { ImageDemo } from "@/ui/components/image/Image.demo";
 import { ListingDemo } from "@/ui/components/listing/Listing.demo";
 import { MessageBoxDemo } from "@/ui/components/message_box/MessageBox.demo";
 import { ModalDemo } from "@/ui/components/modal/Modal.demo";
+import { NoResultsDemo } from "@/ui/components/no_results/NoResults.demo";
 import { PaginationDemo } from "@/ui/components/pagination/Pagination.demo";
 import { PickerDemo } from "@/ui/components/picker/Picker.demo";
 import { PillDemo } from "@/ui/components/pill/Pill.demo";
 import { PopoverDemo } from "@/ui/components/popover/Popover.demo";
 import { ProseDemo } from "@/ui/components/prose/Prose.demo";
+import { SearchDemo } from "@/ui/components/search/Search.demo";
 import { SplitButtonDemo } from "@/ui/components/split_button/SplitButton.demo";
 import { TableDemo } from "@/ui/components/table/Table.demo";
 import { TabBar } from "@/ui/components/tabs/TabBar";
@@ -76,6 +81,7 @@ const DEMO_GROUPS: IDemoGroup[] = [
       { id: "split-button", name: "Split button", Demo: SplitButtonDemo },
       { id: "view-picker", name: "View picker", Demo: ViewPickerDemo },
       { id: "toolbar", name: "Toolbar", Demo: ToolbarDemo },
+      { id: "endorse-button", name: "Endorse button", Demo: EndorseButtonDemo },
     ],
   },
   {
@@ -98,6 +104,7 @@ const DEMO_GROUPS: IDemoGroup[] = [
       { id: "switch-field", name: "Switch field", Demo: SwitchFieldDemo },
       { id: "radio-group-field", name: "Radio group field", Demo: RadioGroupFieldDemo },
       { id: "text-area-field", name: "Text area field", Demo: TextAreaFieldDemo },
+      { id: "search", name: "Search", Demo: SearchDemo },
     ],
   },
   {
@@ -119,12 +126,14 @@ const DEMO_GROUPS: IDemoGroup[] = [
       { id: "tooltip", name: "Tooltip", Demo: TooltipDemo },
       { id: "hover-card", name: "Hover card", Demo: HoverCardDemo },
       { id: "modal", name: "Modal", Demo: ModalDemo },
+      { id: "feedback-modal", name: "FeedbackModal", Demo: FeedbackModalDemo },
     ],
   },
   {
     id: "media",
     name: "Media",
     demos: [
+      { id: "compare-slider", name: "Compare slider", Demo: CompareSliderDemo },
       { id: "icon", name: "Icon", Demo: IconDemo },
       { id: "image", name: "Image", Demo: ImageDemo },
     ],
@@ -142,6 +151,7 @@ const DEMO_GROUPS: IDemoGroup[] = [
     name: "Data",
     demos: [
       { id: "listing", name: "Listing", Demo: ListingDemo },
+      { id: "no-results", name: "No results", Demo: NoResultsDemo },
       { id: "table", name: "Table", Demo: TableDemo },
       { id: "file-tree", name: "File tree", Demo: FileTreeDemo },
     ],

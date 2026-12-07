@@ -74,6 +74,30 @@ export class AppLaunchedEvent implements MixpanelEvent {
   }
 }
 
+export interface AppClosedProps {
+  is_relaunch: boolean;
+  session_duration_ms: number;
+}
+
+/**
+ * Sent when the window closes normally, the pair to app_launched. It goes out from the
+ * renderer's beforeunload, so a crash or a killed process sends nothing, and neither do
+ * exits through app.exit() (File > Close, error dialog Quit buttons) or a quit after
+ * logging out. See docs/analytics.md, "Events at quit".
+ * @param is_relaunch True when the close is an in-app restart (Settings, extension
+ *   changes and so on). An auto-update install restarts from main and reports false.
+ * @param session_duration_ms How long the window was open, in whole milliseconds. It's
+ *   the renderer's performance.now(), so an in-app restart starts it again from zero, and
+ *   on macOS and Linux it may not count time the machine was asleep.
+ */
+export class AppClosedEvent implements MixpanelEvent {
+  readonly eventName = "app_closed";
+  readonly properties: Record<string, unknown>;
+  constructor(props: AppClosedProps) {
+    this.properties = { ...props };
+  }
+}
+
 /**
  * AUTO-UPDATER EVENTS
  *
@@ -345,11 +369,23 @@ export class AppGameManagedEvent implements MixpanelEvent {
   }
 }
 
-/** Sent when a game is unmanaged (its profiles and mods are removed). */
+/** Sent when a game is unmanaged (its profiles and mods are removed). `game_store` is as on
+ * app_game_manage. */
 export class AppGameUnmanagedEvent implements MixpanelEvent {
   readonly eventName = "app_game_unmanage";
   readonly properties: Record<string, unknown>;
-  constructor(props: { game_id: number | null; support_tier?: Tier }) {
+  constructor(props: { game_id: number | null; game_store: string | null; support_tier?: Tier }) {
+    this.properties = { ...props };
+  }
+}
+
+/** Sent when the active game switches to a game managed before, however the switch was started
+ * (Games page, spine, quick launcher). A game's first activation is app_game_manage's.
+ * `game_store` is as on app_game_manage. */
+export class AppGameActivatedEvent implements MixpanelEvent {
+  readonly eventName = "app_game_activate";
+  readonly properties: Record<string, unknown>;
+  constructor(props: { game_id: number | null; game_store: string | null; support_tier?: Tier }) {
     this.properties = { ...props };
   }
 }
@@ -366,6 +402,8 @@ export interface GameLaunchedProps {
   launch_method: GameLaunchMethod;
   enabled_mod_count: number;
   launch_session_id: string;
+  // Store id from discovery, as on app_game_manage; null when Vortex couldn't tell.
+  game_store: string | null;
   support_tier?: Tier;
 }
 
@@ -391,6 +429,7 @@ export interface GameExitedProps {
   // Process exit code, when Vortex launched the process itself; null for store launches.
   exit_code: number | null;
   // Captured at launch like the other paired fields.
+  game_store: string | null;
   support_tier?: Tier;
 }
 

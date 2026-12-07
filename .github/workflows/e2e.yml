@@ -13,10 +13,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+<<<<<<< HEAD
           # windows-latest ships only VS 2026; the msvs_version=2022 pin below needs
           # VS 2022, which is why main.yml's build-windows also runs on windows-2022.
           - os: windows-2022
           - os: ubuntu-latest
+=======
+          - os-name: vortex-e2e
+          - os-name: vortex-e2e-linux
+>>>>>>> v2.12.0
 
     runs-on: ${{ matrix.os }}
     # Fork: no job-level continue-on-error (upstream has one), so a test failure

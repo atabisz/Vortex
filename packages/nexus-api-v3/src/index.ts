@@ -16,6 +16,11 @@ export {
 } from "./client";
 export { V3ApiError } from "./errors";
 export type {
+<<<<<<< HEAD
+=======
+  EventManualInstaller,
+  EventPlannerPlan,
+>>>>>>> v2.12.0
   EventGameFolderState,
   EventGameFolderStateFiles,
   EventStoreGameVersion,
@@ -28,6 +33,10 @@ export type {
   GameFolderStatePayload,
   TelemetryEvent,
   GogInstall,
+  ManifestDiff,
+  ManifestDiffReason,
+  PlannerOperationCounts,
+  PlannerPlanPayload,
   SteamDepot,
   SteamInstall,
   SteamSharedDepot,

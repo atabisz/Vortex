@@ -1,7 +1,9 @@
 export * from "./constants";
 export * from "./Debouncer";
+export * from "./redactUrl";
 export * from "./errors";
 export * from "./types/ids";
+export type { Assert, MutuallyAssignable } from "./types/typeChecks";
 export * from "./types/stagingFolders";
 export * from "./types/logging";
 

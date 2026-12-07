@@ -195,15 +195,6 @@ export type WireUploadHeaders = {
   contentDisposition?: string;
 };
 
-export type WireUploadRequest = {
-  url: string;
-  filePath: string;
-  fileSize: number;
-  /** Tags the `upload:progress` events emitted while this transfer runs. */
-  uploadId: number;
-  headers?: WireUploadHeaders;
-};
-
 export type WireS3MultipartRequest = {
   layout: WireS3MultipartLayout;
   filePath: string;
@@ -311,6 +302,9 @@ export interface RendererChannels extends RendererCallbackChannels {
 
   // Telemetry: Forward a completed span from renderer to main for buffering/export
   "telemetry:forward-span": (span: SerializedSpan) => void;
+
+  // Telemetry: The renderer's error context changed (setErrorContext), for crash reports raised in main
+  "telemetry:set-error-context": (context: Record<string, string>) => void;
 
   // Feature flags: renderer reports evaluation metrics to main for forwarding to Unleash
   "flags:metrics": (bucket: FlagMetricsBucket) => void;
@@ -554,7 +548,6 @@ export interface InvokeChannels {
   }) => Promise<void>;
 
   // Upload channels
-  "upload:file": (request: WireUploadRequest) => Promise<void>;
   "upload:s3-multipart": (request: WireS3MultipartRequest) => Promise<void>;
   /** Byte progress for a running upload, or null once it has settled. */
   "upload:getProgress": (uploadId: number) => Promise<WireUploadProgress | null>;
@@ -563,38 +556,6 @@ export interface InvokeChannels {
    * `UploadError` carrying `cancellation`.
    */
   "upload:cancel": (uploadId: number) => Promise<void>;
-
-  // Adaptor host — renderer queries adaptor services through these
-  "adaptors:list": () => Promise<
-    Array<{
-      name: string;
-      pid: string;
-      provides: string[];
-      requires: string[];
-    }>
-  >;
-  "adaptors:call": (
-    adaptorName: string,
-    serviceUri: string,
-    method: string,
-    args: unknown[],
-  ) => Promise<Serializable>;
-  /**
-   * Builds a store-path snapshot for a newly discovered game. The
-   * renderer uses this instead of constructing path bases itself so the
-   * adaptor can be handed a fully-resolved {@link StorePathProvider}.
-   */
-  "adaptors:build-snapshot": (store: string, gamePath: string) => Promise<Serializable>;
-
-  /**
-   * Executes a declarative version detection strategy on the main
-   * process side (PE header read, text file parse, etc.).
-   */
-  "adaptors:detect-version": (source: {
-    type: string;
-    path: { value: string };
-    regex?: string;
-  }) => Promise<string>;
 
   "fs:copy": (
     source: QualifiedPathWire,

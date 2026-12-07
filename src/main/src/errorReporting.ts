@@ -22,9 +22,15 @@ import {
   type MinidumpResult,
   summarizeMinidumpFile,
 } from "./minidump";
+import {
+  errorContextForDump,
+  getRendererErrorContext,
+  loadPreviousCrashContext,
+  restoreTelemetryIdentity,
+} from "./telemetry/crashContext";
 import { createVortexResource } from "./telemetry/resources";
 import { COLLECTOR_URL, OTLP_HEADERS } from "./telemetry/setup";
-import { isTelemetryEnabled } from "./telemetry/state";
+import { isTelemetryEnabled, lateResourceAttributes } from "./telemetry/state";
 
 let errorReportingDisabled = false;
 
@@ -168,6 +174,10 @@ export async function sendPendingCrashReport(): Promise<void> {
  * dump twice.
  */
 export async function sendPendingNativeCrashReport(): Promise<void> {
+  // runs before persistence is read: take the instance id, consent and error
+  // context the previous session left
+  await restoreTelemetryIdentity();
+  const previous = await loadPreviousCrashContext();
   const dumps = await claimCrashDumps();
   const installedAt = await modifiedTime(process.execPath);
 
@@ -180,6 +190,12 @@ export async function sendPendingNativeCrashReport(): Promise<void> {
       continue;
     }
     const result = await summarizeMinidumpFile(dump.path);
+    if (result.parserError !== undefined) {
+      log("warn", "minidump parser failed", {
+        dump: path.basename(dump.path),
+        error: result.parserError,
+      });
+    }
     const { summary } = result;
     if (!isFromCurrentBuild(summary?.appVersion, app.getVersion(), dump.mtimeMs, installedAt)) {
       stale += 1;
@@ -188,7 +204,7 @@ export async function sendPendingNativeCrashReport(): Promise<void> {
       await removeQuietly(dump.path);
     } else {
       processed += 1;
-      await reportNativeDump(dump.path, result);
+      await reportNativeDump(dump, result, errorContextForDump(previous, dump.writtenAtMs));
     }
   }
   if (stale > 0) {
@@ -208,11 +224,15 @@ export function dumpReportProcess(summary: IMinidumpSummary | undefined): string
   }
 }
 
-async function reportNativeDump(dumpPath: string, result: MinidumpResult): Promise<void> {
+async function reportNativeDump(
+  dump: IDumpFile,
+  result: MinidumpResult,
+  context: Record<string, string>,
+): Promise<void> {
   const primary = result.summary;
   const sourceProcess = dumpReportProcess(primary);
   const title = `${sourceProcess} crash`;
-  const attributes: Record<string, string | number> = {};
+  const attributes: CrashAttributes = {};
   if (result.unreadableReason !== undefined) {
     attributes["crash.native.unreadableReason"] = result.unreadableReason;
   }
@@ -237,6 +257,12 @@ async function reportNativeDump(dumpPath: string, result: MinidumpResult): Promi
     if (primary.fatalMessage !== undefined) {
       attributes["crash.native.fatalMessage"] = sanitizeFramePath(primary.fatalMessage);
     }
+    if (primary.stack !== undefined) {
+      attributes["crash.native.stack"] = primary.stack;
+    }
+    if (primary.stackModules !== undefined) {
+      attributes["crash.native.stackModules"] = primary.stackModules;
+    }
   }
 
   const error: ReportableError = {
@@ -254,7 +280,7 @@ async function reportNativeDump(dumpPath: string, result: MinidumpResult): Promi
     await reportCrash(
       "PreviousSessionCrash",
       error,
-      undefined,
+      context,
       sourceProcess,
       isTelemetryEnabled(),
       attributes,
@@ -265,13 +291,33 @@ async function reportNativeDump(dumpPath: string, result: MinidumpResult): Promi
       exception: primary?.exceptionCode,
       module: primary?.module,
     });
-    await removeQuietly(dumpPath);
+    await removeQuietly(dump.path);
   } catch (err) {
     log("warn", "failed to report native crash, will retry next startup", {
       error: getErrorMessageOrDefault(err),
     });
-    await releaseClaim(dumpPath);
+    await releaseDumpClaim(dump);
   }
+}
+
+/**
+ * Give up a dump's claim so it is retried on a later startup, with the time
+ * it was written put back: claiming replaced it with the time of the claim,
+ * and the retry matches the dump to its session by that time.
+ *
+ * A dump whose time of writing is already lost stays claimed, so the retry
+ * recovers it as a stale claim and again knows the time is lost.
+ */
+async function releaseDumpClaim(dump: IDumpFile): Promise<void> {
+  if (dump.writtenAtMs === undefined) {
+    return;
+  }
+  try {
+    await utimes(dump.path, new Date(), new Date(dump.writtenAtMs));
+  } catch {
+    return; // stays claimed; recovered as a stale claim on a later startup
+  }
+  await releaseClaim(dump.path);
 }
 
 const MAX_PROCESSED_DUMPS = 5;
@@ -312,7 +358,9 @@ async function claimCrashDumps(): Promise<IDumpFile[]> {
   const files = (await collectCrashDumps()).sort((lhs, rhs) => rhs.mtimeMs - lhs.mtimeMs);
   for (const file of files) {
     let dumpPath = file.path;
-    if (dumpPath.endsWith(CLAIM_SUFFIX)) {
+    // a claim's mtime is when it was claimed, not when the dump was written
+    const recovered = dumpPath.endsWith(CLAIM_SUFFIX);
+    if (recovered) {
       if (Date.now() - file.mtimeMs < STALE_CLAIM_MS) {
         // another instance is sending this one right now
         continue;
@@ -328,7 +376,11 @@ async function claimCrashDumps(): Promise<IDumpFile[]> {
     } catch {
       continue; // claimed by another instance or gone
     }
-    claimed.push({ path: claimedPath, mtimeMs: file.mtimeMs });
+    claimed.push({
+      path: claimedPath,
+      mtimeMs: file.mtimeMs,
+      writtenAtMs: recovered ? undefined : file.mtimeMs,
+    });
   }
   return claimed;
 }
@@ -353,6 +405,8 @@ const describeNativeCrash = (
 interface IDumpFile {
   path: string;
   mtimeMs: number;
+  /** When the dump was written; unknown for one recovered from a stale claim */
+  writtenAtMs?: number;
 }
 
 /** Crashpad nests dumps in subdirectories (reports/, pending/), so walk shallowly. */
@@ -384,7 +438,11 @@ async function collectCrashDumps(): Promise<IDumpFile[]> {
   return found;
 }
 
-/** What identifies a crash site when there is no JavaScript stack to hash. */
+type CrashAttributes = Record<string, string | number | boolean | string[]>;
+
+/** What identifies a crash site when there is no JavaScript stack to hash.
+ *  The stack scan is left out on purpose: it varies between crashes at the
+ *  same site, and adding it would split their fingerprints. */
 const CRASH_IDENTITY_ATTRIBUTES = [
   "crash.sourceProcess",
   "crash.exitCode",
@@ -401,7 +459,7 @@ export function crashFingerprint(
   appVersion: string,
   type: CrashType,
   error: ReportableError,
-  attributes: Record<string, string | number | boolean>,
+  attributes: CrashAttributes,
 ): string {
   return computeIdentityFingerprint(
     appVersion,
@@ -414,6 +472,8 @@ export function crashFingerprint(
 /**
  * Create a short-lived OTel provider, record a crash error span,
  * flush the export, and shut down.
+ *
+ * Without a `context`, the span carries the renderer's current error context.
  */
 export async function reportCrash(
   type: CrashType,
@@ -421,8 +481,11 @@ export async function reportCrash(
   context?: Record<string, string>,
   sourceProcess?: string,
   consentGiven = false,
-  attributes?: Record<string, string | number | boolean>,
+  attributes?: CrashAttributes,
 ): Promise<void> {
+  // reports raised before persistence is read (early crashes, the --report
+  // helper) take the instance id from the previous session
+  await restoreTelemetryIdentity();
   const resource = createVortexResource("report");
 
   const exporter = new SanitizingSpanExporter(
@@ -431,6 +494,7 @@ export async function reportCrash(
       headers: OTLP_HEADERS,
     }),
     () => consentGiven,
+    lateResourceAttributes,
   );
 
   const provider = new BasicTracerProvider({
@@ -444,7 +508,7 @@ export async function reportCrash(
 
   try {
     const tracer = provider.getTracer("vortex.crash");
-    const spanAttributes: Record<string, string | number | boolean> = {
+    const spanAttributes: CrashAttributes = {
       "crash.type": type,
       "crash.sourceProcess": sourceProcess ?? "unknown",
       "error.message": sanitizeFramePath(error.message),
@@ -455,7 +519,7 @@ export async function reportCrash(
 
     const errorObj = new Error(error.message);
     errorObj.stack = error.stack;
-    recordErrorOnSpan(span, errorObj, app.getVersion(), context, {
+    recordErrorOnSpan(span, errorObj, app.getVersion(), context ?? getRendererErrorContext(), {
       "error.title": error.title ?? `Native crash: ${type}`,
       // overridden by the stack fingerprint when the error has a stack
       "error.fingerprint": crashFingerprint(app.getVersion(), type, error, spanAttributes),

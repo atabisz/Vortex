@@ -1,8 +1,13 @@
 import { renderHook } from "@testing-library/react";
 import { VortexGameId } from "@vortex/shared";
+<<<<<<< HEAD
+=======
+import type * as React from "react";
+>>>>>>> v2.12.0
 import type * as ReactReduxTypes from "react-redux";
 import { describe, expect, it, vi } from "vitest";
 
+import type { IAvailableExtension } from "@/types/extensions";
 import type { IActionDefinition } from "@/types/IActionDefinition";
 
 const { dispatch, hidden, objects } = vi.hoisted(() => ({
@@ -31,9 +36,22 @@ vi.mock("react-redux", async () => {
   };
 });
 
+<<<<<<< HEAD
 import { setGameAddOrigin, setGameAddStore } from "../../actions/session";
+=======
+import {
+  clearGameAddStore,
+  setGameAddExtension,
+  setGameAddOrigin,
+  setGameAddStore,
+} from "../../actions/session";
+>>>>>>> v2.12.0
 import type { GameSource } from "../../types/GameSource";
 import { useGameCardActions } from "./useGameCardActions.hook";
+
+/** The calls dispatched with an action of this kind. */
+const dispatched = (action: { getType: () => string }) =>
+  dispatch.mock.calls.filter(([dispatchedAction]) => dispatchedAction.type === action.getType());
 
 const definition = (over: Partial<IActionDefinition>): IActionDefinition =>
   ({
@@ -44,9 +62,15 @@ const definition = (over: Partial<IActionDefinition>): IActionDefinition =>
     ...over,
   }) as IActionDefinition;
 
-const actionsFor = (definitions: IActionDefinition[], showDetails = () => {}) => {
+const actionsFor = (
+  definitions: IActionDefinition[],
+  showDetails = () => {},
+  onMenuAction?: (action: string) => void,
+) => {
   objects.current = definitions;
-  const { result } = renderHook(() => useGameCardActions("skyrimse", "managed", showDetails));
+  const { result } = renderHook(() =>
+    useGameCardActions("skyrimse", "managed", showDetails, undefined, onMenuAction),
+  );
 
   return result.current;
 };
@@ -127,6 +151,62 @@ describe("useGameCardActions", () => {
     expect(showDetails).toHaveBeenCalledOnce();
   });
 
+  // The registered title, not the label: the label is translated, so it would split one
+  // action across languages in the data.
+  it("names each menu row it runs by a key that doesn't follow the language", () => {
+    const onMenuAction = vi.fn();
+    const stop = vi.fn();
+    const menu = actionsFor(
+      [definition({ title: "Stop Managing", position: 150, icon: "delete", action: stop })],
+      () => {},
+      onMenuAction,
+    ).menu[0];
+
+    for (const row of menu) {
+      row.onClick?.();
+    }
+
+    expect(onMenuAction.mock.calls.map(([action]) => action)).toEqual([
+      "hide",
+      "game_details",
+      "Stop Managing",
+    ]);
+    // reporting doesn't stand in for the action itself
+    expect(stop).toHaveBeenCalledWith(["skyrimse"]);
+  });
+
+  it("names the rows inside the Open menu by their own keys, not the Open row's", () => {
+    const onMenuAction = vi.fn();
+    const folder = vi.fn();
+    const open = actionsFor(
+      [
+        definition({ title: "Open Game Folder", position: 105, action: folder }),
+        definition({ title: "Open Mod Folder", position: 110 }),
+      ],
+      () => {},
+      onMenuAction,
+    ).menu[0][2];
+
+    const panel = open.panel?.({ close: () => {}, dismiss: () => {} }) as React.ReactElement<{
+      actions: Array<Array<{ onClick?: () => void }>>;
+    }>;
+    panel.props.actions[0][0].onClick?.();
+
+    expect(onMenuAction.mock.calls).toEqual([["Open Game Folder"]]);
+    expect(folder).toHaveBeenCalledWith(["skyrimse"]);
+  });
+
+  it("names Show as show, so a hide undone can be told apart", () => {
+    hidden.current = true;
+    const onMenuAction = vi.fn();
+
+    actionsFor([], () => {}, onMenuAction).menu[0][0].onClick?.();
+
+    expect(onMenuAction).toHaveBeenCalledWith("show");
+
+    hidden.current = false;
+  });
+
   it("says Show for a game that's already hidden", () => {
     hidden.current = true;
 
@@ -143,7 +223,11 @@ describe("useGameCardActions", () => {
       ];
       dispatch.mockClear();
       const { result } = renderHook(() =>
+<<<<<<< HEAD
         useGameCardActions("skyrimse", "managed", () => {}, source, store),
+=======
+        useGameCardActions("skyrimse", "managed", () => {}, source, undefined, store),
+>>>>>>> v2.12.0
       );
 
       return { manage, primary: result.current.primary };
@@ -165,8 +249,13 @@ describe("useGameCardActions", () => {
 
       primary?.onClick();
 
+<<<<<<< HEAD
       expect(dispatch).toHaveBeenCalledOnce();
       expect(dispatch).toHaveBeenCalledWith(setGameAddOrigin("skyrimse", "detected_list"));
+=======
+      expect(dispatch).toHaveBeenCalledWith(setGameAddOrigin("skyrimse", "detected_list"));
+      expect(dispatched(setGameAddStore)).toEqual([]);
+>>>>>>> v2.12.0
     });
 
     it("is not recorded for a game added from the list of every supported game", () => {
@@ -174,8 +263,65 @@ describe("useGameCardActions", () => {
 
       primary?.onClick();
 
+<<<<<<< HEAD
       expect(dispatch).toHaveBeenCalledOnce();
       expect(dispatch).toHaveBeenCalledWith(setGameAddOrigin("skyrimse", "all_games"));
+=======
+      expect(dispatch).toHaveBeenCalledWith(setGameAddOrigin("skyrimse", "all_games"));
+      expect(dispatched(setGameAddStore)).toEqual([]);
+    });
+  });
+
+  describe("the extension a tile carries", () => {
+    const emberville = {
+      name: "Emberville",
+      modId: 1,
+      fileId: 1,
+      author: "tester",
+      version: "1.0.0",
+      timestamp: 0,
+    };
+
+    const leadWith = (extension: IAvailableExtension | undefined) => {
+      objects.current = [
+        definition({ title: "Manage", position: 50, icon: "activate", action: vi.fn() }),
+      ];
+      dispatch.mockClear();
+      const { result } = renderHook(() =>
+        useGameCardActions(
+          "skyrimse",
+          "managed",
+          () => {},
+          "all_games",
+          undefined,
+          undefined,
+          extension,
+        ),
+      );
+
+      return result.current.primary;
+    };
+
+    it("is recorded before the add runs, so it can be offered", () => {
+      leadWith(emberville)?.onClick();
+
+      expect(dispatch).toHaveBeenCalledWith(setGameAddExtension(emberville));
+    });
+
+    it("is recorded after the pick of an earlier tile is forgotten", () => {
+      leadWith(emberville)?.onClick();
+
+      const kinds = dispatch.mock.calls.map(([action]) => action.type);
+      expect(kinds.indexOf(clearGameAddStore.getType())).toBeLessThan(
+        kinds.indexOf(setGameAddExtension.getType()),
+      );
+    });
+
+    it("is cleared by a click on a tile that carries none, so an earlier tile's isn't offered", () => {
+      leadWith(undefined)?.onClick();
+
+      expect(dispatch).toHaveBeenCalledWith(setGameAddExtension(null));
+>>>>>>> v2.12.0
     });
   });
 });

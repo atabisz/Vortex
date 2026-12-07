@@ -33,7 +33,6 @@ import type {
   WireResolvedResource,
   WireS3MultipartRequest,
   WireUploadProgress,
-  WireUploadRequest,
 } from "./ipc";
 import type { Level } from "./logging";
 import type { PersistedHive, PersistedState } from "./state";
@@ -62,9 +61,6 @@ export interface Api {
 
   /** Extensions API - for requesting main process initialization */
   extensions: ExtensionsApi;
-
-  /** Adaptor host API - for querying adaptor services from renderer */
-  adaptors: AdaptorsApi;
 
   /** Updater API - for querying update status from main process */
   updater: UpdaterApi;
@@ -423,46 +419,6 @@ export interface ExtensionsApi {
   initializeAllMain(installType: string): void;
 }
 
-/** API for querying adaptor services from the main process */
-export interface AdaptorsApi {
-  /** Returns the list of loaded adaptors with their manifests. */
-  list(): Promise<
-    Array<{
-      name: string;
-      pid: string;
-      provides: string[];
-      requires: string[];
-    }>
-  >;
-  /**
-   * Synchronous version of `list` that also includes pre-fetched game info.
-   * Used by the adaptor bridge during extension init where only synchronous
-   * work is allowed (registerGame must be called before endRegistration).
-   */
-  listWithInfoSync(): Array<{
-    name: string;
-    pid: string;
-    provides: string[];
-    requires: string[];
-    gameInfo: unknown;
-  }>;
-  /** Calls a service method on a loaded adaptor. */
-  call(adaptorName: string, serviceUri: string, method: string, args: unknown[]): Promise<unknown>;
-  /**
-   * Builds a store-path snapshot for a discovered game. The returned
-   * value is a `StorePathSnapshot` from `@nexusmods/adaptor-api/stores/lib`
-   * (the renderer sees it as `unknown` to avoid dragging the adaptor-api
-   * types into the preload surface; the bridge casts locally).
-   */
-  buildSnapshot(store: string, gamePath: string): Promise<unknown>;
-  /**
-   * Executes a declarative version detection strategy on the main
-   * process side. The source describes what to read (PE header, text
-   * file, etc.) and where.
-   */
-  detectVersion(source: { type: string; path: { value: string }; regex?: string }): Promise<string>;
-}
-
 /** API for querying update status from main process */
 export interface UpdaterApi {
   /**
@@ -558,12 +514,6 @@ export interface DownloaderApi {
 
 export interface UploaderApi {
   /**
-   * PUTs the whole file to a URL that already grants the write. Transient
-   * failures are retried in main with backoff; a rejection is terminal.
-   */
-  file(request: WireUploadRequest): Promise<void>;
-
-  /**
    * Uploads the file as a sequence of parts and closes the session, following
    * the Amazon S3 multipart specification (per-part ETags collected into a
    * `CompleteMultipartUpload` document). `fileSize` must match the layout the
@@ -637,4 +587,7 @@ export interface FeatureFlagsApi {
 export interface TelemetryApi {
   /** Forward a completed span to main process for buffering and OTLP export */
   forwardSpan(span: SerializedSpan): void;
+
+  /** Tell main the renderer's current error context, so crash reports main raises carry it */
+  setErrorContext(context: Record<string, string>): void;
 }

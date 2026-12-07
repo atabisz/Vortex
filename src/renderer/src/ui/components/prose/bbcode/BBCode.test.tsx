@@ -1,13 +1,14 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BBCode } from "./BBCode";
 
 // The user's adult content setting is unknown, so adult images blur, as they do logged out.
 vi.mock("react-redux", () => ({ useSelector: () => undefined }));
 vi.mock("@/extensions/nexus_integration/selectors", () => ({ userInfo: () => undefined }));
+vi.mock("@/controls/Icon", () => ({ default: () => null }));
 
 describe("BBCode", () => {
   it("renders the tags in the app's prose styles", () => {
@@ -93,16 +94,137 @@ describe("BBCode", () => {
       expect(wrapper.style.getPropertyValue("--prose-image-ratio")).toBe(ratio);
     });
 
-    it("shows both images of a comparison", () => {
+    it("shows a comparison as an unframed slider, no wider than it asks", () => {
       const { container } = render(
-        <BBCode bbcode="[compare before=https://staticdelivery.nexusmods.com/mods/1704/images/before.png]https://staticdelivery.nexusmods.com/mods/1704/images/after.png[/compare]" />,
+        <BBCode bbcode="[compare before=https://staticdelivery.nexusmods.com/mods/1704/images/before.png width=846]https://staticdelivery.nexusmods.com/mods/1704/images/after.png[/compare]" />,
       );
+      const slider = screen.getByRole("slider");
 
       expect([...container.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual([
+        "https://staticdelivery.nexusmods.com/mods/1704/images/after.png",
         "https://staticdelivery.nexusmods.com/mods/1704/images/before.png",
+      ]);
+      expect(slider.closest<HTMLElement>(".nxm-prose-compare-slider")?.style.maxWidth).toBe(
+        "846px",
+      );
+      expect(container.querySelector(".nxm-image-styled")).toBeNull();
+    });
+
+    it("caps a comparison's width as an image's", () => {
+      render(
+        <BBCode bbcode="[compare before=https://staticdelivery.nexusmods.com/mods/1704/images/before.png width=999999]https://staticdelivery.nexusmods.com/mods/1704/images/after.png[/compare]" />,
+      );
+
+      const wrapper = screen.getByRole("slider").closest<HTMLElement>(".nxm-prose-compare-slider");
+
+      expect(wrapper?.style.maxWidth).toBe("3600px");
+    });
+
+    it("shows a comparison with an image from elsewhere as its Nexus Mods image alone", () => {
+      const { container } = render(
+        <BBCode bbcode="[compare before=https://i.imgur.com/before.png]https://staticdelivery.nexusmods.com/mods/1704/images/after.png[/compare]" />,
+      );
+
+      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+      expect([...container.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual([
         "https://staticdelivery.nexusmods.com/mods/1704/images/after.png",
       ]);
     });
+
+    it("shows only Nexus Mods images in a [more] popover", async () => {
+      const { container } = render(
+        <BBCode bbcode="[more id=info name=Info]![a](https://staticdelivery.nexusmods.com/mods/1704/images/a.png) ![b](https://i.imgur.com/b.png)[/more]" />,
+      );
+
+      await userEvent.click(container.querySelector(".more-link button"));
+
+      expect(
+        Array.from(document.querySelectorAll("img"), (img) => img.getAttribute("src")),
+      ).toEqual(["https://staticdelivery.nexusmods.com/mods/1704/images/a.png"]);
+    });
+
+    it("blurs a [more] popover's images for an adult mod", async () => {
+      const { container } = render(
+        <BBCode
+          isFromAdultContent
+          bbcode="[more id=info name=Info]![a](https://staticdelivery.nexusmods.com/mods/1704/images/a.png)[/more]"
+        />,
+      );
+
+      await userEvent.click(container.querySelector(".more-link button"));
+
+      expect(document.querySelector("img")).toHaveClass("nxm-image-media-blurred");
+    });
+
+    it("draws a table without the background its parameters ask for", () => {
+      const { container } = render(
+        <BBCode bbcode="[table background=https://i.imgur.com/a.png][tr][td background=https://i.imgur.com/b.png]Cell[/td][/tr][/table]" />,
+      );
+
+      expect(screen.getByText("Cell").tagName).toBe("TD");
+      expect(container.querySelector("[background]")).toBeNull();
+    });
+  });
+
+  // The browser puts rows written straight in a table into a <tbody> of its own, so they're
+  // drawn in one, or React's tree wouldn't match the page.
+  it("puts a table's rows in a tbody", () => {
+    const { container } = render(
+      <BBCode bbcode="[table][tr][td]A[/td][/tr][tr][td]B[/td][/tr][/table]" />,
+    );
+
+    expect(container.querySelectorAll("table > tbody > tr")).toHaveLength(2);
+  });
+
+  it("keeps a table's own thead and tbody", () => {
+    const { container } = render(
+      <BBCode bbcode="[table][thead][tr][th]H[/th][/tr][/thead][tbody][tr][td]A[/td][/tr][/tbody][/table]" />,
+    );
+
+    expect(container.querySelectorAll("table > thead > tr")).toHaveLength(1);
+    expect(container.querySelectorAll("table > tbody > tr")).toHaveLength(1);
+    expect(container.querySelectorAll("tbody tbody")).toHaveLength(0);
+  });
+
+  it("keeps how far a table cell spans and where its text sits", () => {
+    render(
+      <BBCode bbcode='[table][tr][th colspan=2 align="center"]Header[/th][/tr][tr][td rowspan=2]A[/td][td]B[/td][/tr][/table]' />,
+    );
+
+    expect(screen.getByText("Header")).toHaveAttribute("colspan", "2");
+    // As a style, since the prose styles' own alignment would win over the attribute.
+    expect(screen.getByText("Header")).toHaveStyle({ textAlign: "center" });
+    expect(screen.getByText("A")).toHaveAttribute("rowspan", "2");
+  });
+
+  it("keeps a table's and its cells' size and a cell's vertical alignment", () => {
+    render(
+      <BBCode bbcode='[table width="100%"][tr][td width=200 height=50% valign=top]A[/td][/tr][/table]' />,
+    );
+
+    expect(screen.getByRole("table")).toHaveStyle({ width: "100%" });
+    expect(screen.getByText("A")).toHaveStyle({
+      width: "200px",
+      height: "50%",
+      verticalAlign: "top",
+    });
+  });
+
+  it("drops a table cell's span, size or alignment that isn't one", () => {
+    render(
+      <BBCode bbcode="[table width=url(x)][tr][td colspan=url(x) width=calc(1px) align=https://i.imgur.com/a.png valign=url(x)]A[/td][/tr][/table]" />,
+    );
+
+    expect(screen.getByRole("table")).not.toHaveAttribute("style");
+    expect(screen.getByText("A")).not.toHaveAttribute("colspan");
+    expect(screen.getByText("A")).not.toHaveAttribute("style");
+  });
+
+  it("draws a plain tag given a style, without it", () => {
+    render(<BBCode bbcode="[b style=color:red]bold[/b]" />);
+
+    expect(screen.getByText("bold").tagName).toBe("STRONG");
+    expect(screen.getByText("bold")).not.toHaveAttribute("style");
   });
 
   describe("embeds", () => {
@@ -231,6 +353,38 @@ describe("BBCode", () => {
         "file:///C:/notes.txt",
       );
     });
+
+    describe("when clicked", () => {
+      const openUrl = vi.fn();
+
+      beforeEach(() => {
+        openUrl.mockClear();
+        vi.stubGlobal("api", { ...window.api, shell: { openUrl } });
+      });
+
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      it("opens a web page in the browser", async () => {
+        render(<BBCode bbcode="[url=https://example.com/page]the page[/url]" />);
+
+        await userEvent.click(screen.getByRole("link", { name: "the page" }));
+
+        expect(openUrl).toHaveBeenCalledWith("https://example.com/page");
+      });
+
+      // A file: link is a URL, so it goes the same way and main hands it to the OS.
+      it("opens an allowed local file by its URL", async () => {
+        render(
+          <BBCode bbcode="[url=file:///C:/notes.txt]notes[/url]" context={{ allowLocal: true }} />,
+        );
+
+        await userEvent.click(screen.getByRole("link", { name: "notes" }));
+
+        expect(openUrl).toHaveBeenCalledWith("file:///C:/notes.txt");
+      });
+    });
   });
 
   describe("size", () => {
@@ -290,6 +444,20 @@ describe("BBCode", () => {
       expect(placeholders()).toHaveLength(1);
       expect(screen.getByText("External image")).toBeInTheDocument();
       expect(container.querySelector("img")).toBeNull();
+    });
+
+    it("stands in for a comparison's image from elsewhere, showing its Nexus Mods one", () => {
+      const { container } = render(
+        <BBCode
+          bbcode="[compare before=https://i.imgur.com/before.png]https://staticdelivery.nexusmods.com/mods/1704/images/after.png[/compare]"
+          externalImagePlaceholders={externalImagePlaceholders}
+        />,
+      );
+
+      expect(placeholders()).toHaveLength(1);
+      expect([...container.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual([
+        "https://staticdelivery.nexusmods.com/mods/1704/images/after.png",
+      ]);
     });
 
     it("leaves images from Nexus Mods as they are", () => {

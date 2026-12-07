@@ -132,6 +132,7 @@ import lazyRequire from "./lazyRequire";
 import local from "./local";
 import makeReactive from "./makeReactive";
 import onceCB from "./onceCB";
+// eslint-disable-next-line no-restricted-imports -- util.opn stays exported to extensions until its deprecation window ends
 import opn from "./opn";
 import relativeTime, { userFriendlyTime } from "./relativeTime";
 import StarterInfo from "./StarterInfo";
@@ -145,7 +146,6 @@ import getTextModManagement from "../extensions/mod_management/texts";
 import getTextProfileManagement from "../extensions/profile_management/texts";
 import deepMerge from "./deepMerge";
 import { runElevated } from "./elevated";
-import { runThreaded } from "./thread";
 import {
   batchDispatch,
   bytesToString,
@@ -172,6 +172,8 @@ import {
 import { Campaign, Section, Content, Overlayable } from "./util";
 import walk from "./walk";
 
+export { actionsToPartialReducerSpec, actionsToReducerSpec, setField } from "../reducers/builder";
+export type { ActionsToReducerMapping } from "../reducers/builder";
 export { request, rawRequest, upload, jsonRequest } from "./network";
 export type { IRequestOptions, Method } from "./network";
 export {
@@ -285,7 +287,6 @@ export {
   ruleInstallSpec,
   rulePhase,
   runElevated,
-  runThreaded,
   sanitizeCSSId,
   sanitizeFilename,
   Section,

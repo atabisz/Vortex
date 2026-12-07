@@ -5,12 +5,21 @@
  * page scroll, not the pane.
  */
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
+<<<<<<< HEAD
 import * as PropTypes from "prop-types";
+=======
+>>>>>>> v2.12.0
 import * as React from "react";
 import { Provider } from "react-redux";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+<<<<<<< HEAD
 import * as scrolling from "../smoothScroll";
+=======
+import { MainContext } from "../contexts/main_context/MainContext";
+import * as scrolling from "../smoothScroll";
+import type { IComponentContext } from "../types/IComponentContext";
+>>>>>>> v2.12.0
 import SuperTable from "./Table";
 import HeaderCell from "./table/HeaderCell";
 
@@ -49,6 +58,7 @@ const listeners = new Map<string, (...args: any[]) => void>();
 const state = { settings: { interface: { usage: {} } }, persistent: {} };
 const store = { getState: () => state, subscribe: () => () => undefined, dispatch: vi.fn() };
 
+<<<<<<< HEAD
 class LegacyContext extends React.Component<{ children: React.ReactNode }> {
   public static childContextTypes = { api: PropTypes.object };
   public getChildContext() {
@@ -67,6 +77,28 @@ class LegacyContext extends React.Component<{ children: React.ReactNode }> {
   public render() {
     return <Provider store={store as never}>{this.props.children}</Provider>;
   }
+=======
+const appContext = {
+  api: {
+    events: {
+      on: (event: string, listener: (...args: any[]) => void) => listeners.set(event, listener),
+      emit: vi.fn(),
+      removeAllListeners: vi.fn(),
+    },
+    getState: () => state,
+    store,
+  },
+  menuLayer: undefined,
+  getModifiers: () => ({ alt: false, ctrl: false, shift: false }),
+} as unknown as IComponentContext;
+
+function AppContext(props: { children: React.ReactNode }) {
+  return (
+    <MainContext.Provider value={appContext}>
+      <Provider store={store as never}>{props.children}</Provider>
+    </MainContext.Provider>
+  );
+>>>>>>> v2.12.0
 }
 
 const attributes = [
@@ -98,7 +130,7 @@ function renderTable(
   document.body.appendChild(page);
 
   const result = render(
-    <LegacyContext>
+    <AppContext>
       <Table
         ref={(instance: any) => {
           if (instance) tableInstance = instance;
@@ -122,7 +154,7 @@ function renderTable(
         onCollapseGroup={vi.fn()}
         onSetCollapsedGroups={vi.fn()}
       />
-    </LegacyContext>,
+    </AppContext>,
     { container: host },
   );
   const pane = host.querySelector(".table-main-pane");
@@ -262,6 +294,7 @@ describe("SuperTable scroll-to", () => {
     expect(pane.scrollTop).toBe(940 - 500 + 100);
     unmount();
   });
+<<<<<<< HEAD
 
   // The retry once fired after the test environment was gone and threw on `document`.
   it("drops its pending scroll retry when unmounted", async () => {
@@ -281,6 +314,8 @@ describe("SuperTable scroll-to", () => {
       vi.useRealTimers();
     }
   });
+=======
+>>>>>>> v2.12.0
 });
 
 describe("SuperTable scroller boundaries", () => {
@@ -386,3 +421,27 @@ describe("SuperTable smooth scroll completion", () => {
     },
   );
 });
+<<<<<<< HEAD
+=======
+
+describe("SuperTable scroll retry", () => {
+  it("drops the pending retry when unmounted", async () => {
+    const { container, page, pane, instance, unmount } = renderTable(true);
+    const rows = await rowsOf(container);
+    layOut(page, { top: 0, height: 500 });
+    layOut(pane, { top: 0, height: 1600 });
+    rows.forEach((row, idx) => layOut(row, { top: 800 + idx * 50, height: 40 }, page));
+    vi.useFakeTimers();
+    try {
+      instance().scrollToItem(rows[2], false);
+      const retry = vi.spyOn(instance(), "scrollToItem");
+      unmount();
+      vi.advanceTimersByTime(500);
+
+      expect(retry).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+>>>>>>> v2.12.0

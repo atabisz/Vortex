@@ -3,7 +3,11 @@ import * as path from "node:path";
 import { vi } from "vitest";
 
 // Mock for vortex-api used by extension tests
-// Re-exports the real storeHelper utilities from the renderer
+// Re-exports the real reducer builders and storeHelper utilities from the renderer
+import {
+  actionsToPartialReducerSpec,
+  actionsToReducerSpec,
+} from "../../../src/renderer/src/reducers/builder";
 import { setSafe, deleteOrNop } from "../../../src/renderer/src/util/storeHelper";
 
 // Mock GameStoreHelper — getSteamEntry calls util.GameStoreHelper.findByAppId(steamAppId, "steam").
@@ -34,6 +38,8 @@ export const mockGetVortexPath = vi.fn((key: string) => {
 export const mockDiscoveryByGame = vi.fn().mockReturnValue(undefined);
 
 export const util = {
+  actionsToReducerSpec,
+  actionsToPartialReducerSpec,
   setSafe,
   deleteOrNop,
   GameStoreHelper: mockGameStoreHelper,

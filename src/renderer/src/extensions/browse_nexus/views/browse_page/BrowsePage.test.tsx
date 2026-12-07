@@ -65,7 +65,7 @@ vi.mock("../../components/mods_coming_soon/ModsComingSoon", () => ({
 import type { IExtensionApi } from "@/types/IExtensionContext";
 
 import { setBrowseSection } from "../../actions/session";
-import { type IBrowseSessionState, sessionReducer } from "../../reducers/session";
+import { type IBrowseSessionState, sessionReducer } from "../../reducers/session/session";
 import { BrowsePage } from "./BrowsePage";
 
 const emit = vi.fn();
@@ -153,6 +153,26 @@ describe("BrowsePage", () => {
 
     expect(screen.getByText("Collections panel")).toBeTruthy();
     expect(screen.queryByText("Mods panel")).toBeNull();
+  });
+
+  it("marks the page beta while the mods are open", () => {
+    render(<BrowsePage active api={api} />, { wrapper });
+
+    expect(screen.getByText(/beta/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Collections/ }));
+
+    expect(screen.queryByText(/beta/i)).toBeNull();
+  });
+
+  it("doesn't mark the page beta while browsing mods is flagged off", () => {
+    mocks.isModsEnabled = false;
+
+    render(<BrowsePage active api={api} />, { wrapper });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Mods" }));
+
+    expect(screen.queryByText(/beta/i)).toBeNull();
   });
 
   it("has no collections tab for a game managed without an extension", () => {

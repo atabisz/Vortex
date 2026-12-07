@@ -1,71 +1,75 @@
+<<<<<<< HEAD
 import { keepPreviousData, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NexusGameDomain } from "@vortex/shared";
 import { useState } from "react";
+=======
+import {
+  keepPreviousData,
+  skipToken,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { V3ApiError } from "@vortex/nexus-api-v3";
+import type { NexusGameDomain } from "@vortex/shared";
+import { useMemo, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
+>>>>>>> v2.12.0
 
 import {
-  type ModsSearchRequest,
+  type ModsSearch,
+  type ModSummary,
   modSearchQuery,
 } from "@/extensions/nexus_integration/queries/mod_search/modSearch.query";
 import type { IExtensionApi } from "@/types/IExtensionContext";
+import type { IState } from "@/types/IState";
+import {
+  getListingStatus,
+  type ListingStatus,
+} from "@/ui/components/listing/listing_status/listingStatus";
 
+import { setBrowseModSearchText } from "../../actions/session";
+import { filtersToSearch } from "../../util/mod_filters/modFilterList";
+import {
+  type IModFilters,
+  type IModSort,
+  ModPreset,
+  PRESET_FILTERS,
+  PRESET_SORTS,
+} from "../../util/mod_views/modViews";
 import { useGameDomainName } from "../use_game_domain_name/useGameDomainName.hook";
-
-/** Browse's view presets, each with a sort of its own. */
-export type ModPreset = "trending" | "popular" | "new";
-
-/** What the mods can be sorted by. */
-export type ModSortField = ModsSearchRequest["sort"]["field"];
-
-/** Which way round they're sorted. */
-export type ModSortDirection = ModsSearchRequest["sort"]["direction"];
-
-/** How far back the mods go, in days or all time. */
-export type ModTimeRange = "1" | "7" | "14" | "28" | "365" | "all";
-
-/** How a preset sorts the mods. */
-export interface IModSort {
-  /** What they're sorted by. */
-  field: ModSortField;
-  /** Which way round. */
-  direction: ModSortDirection;
-}
-
-/** Which of the mods a preset shows. */
-export interface IModFilters {
-  /** How far back they go: created within it, or updated within it for `updated`. */
-  timeRange: ModTimeRange;
-}
-
-/**
- * Each preset's sort as it comes, which resetting the sort goes back to. Trending is the most
- * endorsed over its 7 days, and popular the most downloaded.
- */
-export const PRESET_SORTS: Record<ModPreset, IModSort> = {
-  trending: { field: "endorsements", direction: "desc" },
-  popular: { field: "downloads", direction: "desc" },
-  new: { field: "new", direction: "desc" },
-};
-
-/** Each preset's filters, which picking it or resetting its filters puts back. */
-export const PRESET_FILTERS: Record<ModPreset, IModFilters> = {
-  trending: { timeRange: "7" },
-  popular: { timeRange: "7" },
-  new: { timeRange: "all" },
-};
-
-/** The preset the search starts on. */
-const DEFAULT_PRESET: ModPreset = "trending";
+import { useModViews } from "../use_mod_views/useModViews.hook";
 
 /**
  * The preset the tab's total is counted with, as it comes: the one over all time, as trending
  * and popular cover only the last week.
  */
-const COUNTED_PRESET: ModPreset = "new";
+const COUNTED_PRESET: ModPreset = ModPreset.new;
+
+/** The text Browse's mods are searched for, as entered; none before any is. */
+const modSearchText = (state: IState) => state.session.browse?.modSearchText;
 
 export const MODS_PER_PAGE = 20;
 
-/** The last page the search will return; it refuses any after. */
-export const MAX_PAGES = 100;
+/** The statuses `loadMore` asks for the next page in: loading as it scrolls, or paused. */
+const LOAD_MORE_STATUSES: readonly ListingStatus[] = ["idle", "paused"];
+
+/** The API's bounds on a name search: characters other than spaces at least, and in all. */
+export const MIN_QUERY_CHARACTERS = 2;
+export const MAX_QUERY_LENGTH = 100;
+
+/**
+ * The name search the API is sent for the text entered: trimmed and cut to its limit, or none
+ * when it has too few characters other than spaces for the API to take.
+ */
+export const searchQueryFor = (text: string | undefined) => {
+  const query = text?.trim().slice(0, MAX_QUERY_LENGTH);
+
+  if (!query || query.replace(/\s/g, "").length < MIN_QUERY_CHARACTERS) {
+    return undefined;
+  }
+
+  return query;
+};
 
 interface IModsSearch {
   /** The game whose mods to search; none searches nothing. */
@@ -74,175 +78,165 @@ interface IModsSearch {
   sort: IModSort;
   /** Which of them to show. */
   filters: IModFilters;
-  /** The page, from 1. */
-  page: number;
   /** When the time range was picked, which it counts back from, in ms. */
   rangeFrom: number;
+  /** The text to find in their names; none searches no names. */
+  query?: string;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /**
- * The search's date filter for a time range, counting back from `from`: mods created within it, or
- * updated within it for the `updated` sort; none for all time.
+ * The search for a game's mods, sorted and filtered, and by name given a query; none outside a
+ * game. Only mods that can be installed with a mod manager, as Vortex can't install the rest.
  */
-export const timeRangeFilter = (
-  timeRange: ModTimeRange,
-  field: ModSortField,
-  from: number,
-): Pick<ModsSearchRequest["filters"], "created_at" | "updated_at"> => {
-  if (timeRange === "all") {
-    return {};
-  }
-
-  const since = new Date(from - Number(timeRange) * DAY_MS);
-  const range = { gte: since.toISOString() };
-
-  return field === "updated" ? { updated_at: range } : { created_at: range };
-};
-
-/** The search for a page of a game's mods, sorted and filtered; none outside a game. */
 const searchFor = ({
   gameDomainName,
   sort,
   filters,
-  page,
   rangeFrom,
-}: IModsSearch): ModsSearchRequest | typeof skipToken => {
+  query,
+}: IModsSearch): ModsSearch | typeof skipToken => {
   if (!gameDomainName) {
     return skipToken;
   }
 
   return {
+    ...(query && { query }),
     filters: {
       games: [gameDomainName],
-      ...timeRangeFilter(filters.timeRange, sort.field, rangeFrom),
+      ...filtersToSearch(filters, { sortField: sort.field, rangeFrom }),
+      supports_mod_managers: true,
+      exclude_requirements: ["mod", "external"],
     },
     sort: { field: sort.field, direction: sort.direction },
-    pagination: { type: "page", page, page_size: MODS_PER_PAGE },
   };
 };
 
-/** Whether two sorts sort the same way. */
-const isSameSort = (lhs: IModSort, rhs: IModSort) =>
-  lhs.field === rhs.field && lhs.direction === rhs.direction;
+/** The pages' mods in order, each only where it first came, as a mod that moves can repeat. */
+const uniqueMods = (pages: { mods: ModSummary[] }[] | undefined): ModSummary[] => {
+  const byId = new Map<string, ModSummary>();
 
-/** How many filters narrow the mods: a time range, unless it's all time. */
-const countFilters = ({ timeRange }: IModFilters) => (timeRange === "all" ? 0 : 1);
+  for (const mod of (pages ?? []).flatMap((page) => page.mods)) {
+    if (!byId.has(mod.id)) {
+      byId.set(mod.id, mod);
+    }
+  }
 
-/** How many filters differ from a preset's own. */
-const countChangedFilters = (filters: IModFilters, preset: ModPreset) =>
-  filters.timeRange === PRESET_FILTERS[preset].timeRange ? 0 : 1;
+  return [...byId.values()];
+};
+
+/**
+ * Whether a page failed as the API refused its cursor, as it does one made before an update. Only a
+ * later page has one, sent with the same search the first page was accepted with, so its `422` can
+ * only be the cursor's; the API says nothing more specific.
+ */
+const isRefusedCursor = (error: Error | null) =>
+  error instanceof V3ApiError && error.status === 422;
 
 interface IModSearchOptions {
   /** Whether to search at all; off, it asks for nothing. */
   isEnabled: boolean;
 }
 
+/** The active game's mods by the open view, and the view itself, from `useModViews`. */
+export interface IModSearch extends ReturnType<typeof useModViews> {
+  /** The text entered to search the mods' names for, whatever the view; empty for none. */
+  searchText: string;
+  /** What's searched for of it: trimmed, and none with too few characters for the API. */
+  searchQuery: string | undefined;
+  /** Searches the mods' names for this text, in every view until a restart; empty for none. */
+  setSearchText: (text: string) => void;
+  /** The search the mods are from, by query key and view, and changing as it starts again. */
+  searchKey: string;
+  /** The mods loaded so far, each only where it first came. */
+  mods: ModSummary[];
+  /** How many mods the search found; the last search's until the next one's first page comes. */
+  totalCount: number;
+  /** How many of the game's mods a mod manager can install, over all time, whatever the view. */
+  allModsTotal: number;
+  /** Where the pages' loading is; asking for them again keeps the mods on screen. */
+  status: ListingStatus;
+  /** How many pages have loaded. */
+  pagesLoaded: number;
+  /** Loads the next page, while the list is `idle`, or `paused` until asked. */
+  loadMore: () => void;
+  /** Asks for the failed page again; a refused cursor starts the list again from the top. */
+  retry: () => void;
+}
+
 /**
- * The active game's mods, sorted and filtered by a preset and a page at a time. Each preset keeps
- * its own sort, which resets to how it came, as the mods table's views keep their options. Its
- * filters are put back as they come whenever it's picked or they're reset. Kept above the Browse
- * page's tabs, so the Mods tab's count, presets and page outlive switching to Collections and
- * back. Asks for nothing while it isn't enabled.
- * A failed page keeps its sort's total, from its cached first page, so the pages stay to move
- * off it. A time range counts back from when it was picked, not from each render, so its pages'
- * searches, and so their cache, stay the same while they're read.
+ * The active game's mods by the open view, from `useModViews`, a page more at a time as
+ * `loadMore` asks; any change to the view or its search starts again from the first page.
  */
-export const useModSearch = (api: IExtensionApi, { isEnabled }: IModSearchOptions) => {
+export const useModSearch = (api: IExtensionApi, { isEnabled }: IModSearchOptions): IModSearch => {
   const gameDomainName = useGameDomainName();
   const searchedGame = isEnabled ? gameDomainName : undefined;
-  const [preset, setPreset] = useState<ModPreset>(DEFAULT_PRESET);
-  const [sorts, setSorts] = useState(PRESET_SORTS);
-  const [filters, setFilterState] = useState(PRESET_FILTERS[DEFAULT_PRESET]);
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [rangeFrom, setRangeFrom] = useState(() => Date.now());
+  const views = useModViews();
+  const { sort, filters, rangeFrom } = views;
   const queryClient = useQueryClient();
-  const sort = sorts[preset];
+  const [restarts, setRestarts] = useState(0);
+  const dispatch = useDispatch();
+  const searchText = useSelector(modSearchText) ?? "";
+  const searchQuery = searchQueryFor(searchText);
 
-  /** Sorts by a preset, with its filters as they come, from the first page. */
-  const selectPreset = (next: ModPreset) => {
-    setPreset(next);
-    setFilterState(PRESET_FILTERS[next]);
-    setRangeFrom(Date.now());
-    setCurrentPage(1);
-  };
+  const search = modSearchQuery(
+    api,
+    searchFor({ gameDomainName: searchedGame, sort, filters, rangeFrom, query: searchQuery }),
+    MODS_PER_PAGE,
+  );
 
-  /** Changes how the open preset sorts, from the first page. */
-  const setSort = (change: Partial<IModSort>) => {
-    setSorts((previous) => ({ ...previous, [preset]: { ...previous[preset], ...change } }));
-    setCurrentPage(1);
-  };
-
-  /** Puts the open preset's sort back as it came, from the first page. */
-  const resetSort = () => setSort(PRESET_SORTS[preset]);
-
-  /** Changes which mods are shown, from the first page. */
-  const setFilters = (change: Partial<IModFilters>) => {
-    setFilterState((previous) => ({ ...previous, ...change }));
-    setRangeFrom(Date.now());
-    setCurrentPage(1);
-  };
-
-  /** Puts the open preset's filters back as they came, from the first page. */
-  const resetFilters = () => setFilters(PRESET_FILTERS[preset]);
-
-  /** The page showing; it keeps the last page's results while the next loads. */
-  const mods = useQuery({
-    ...modSearchQuery(
-      api,
-      searchFor({ gameDomainName: searchedGame, sort, filters, page: currentPage, rangeFrom }),
-    ),
-    placeholderData: keepPreviousData,
-  });
+  /** The pages loaded; it keeps the last search's while another's first page loads. */
+  const mods = useInfiniteQuery({ ...search, placeholderData: keepPreviousData });
 
   /**
-   * The tab's total, every one of the game's mods, which doesn't depend on the preset or its
-   * sort: always the all-time preset's first page as it comes, the very query above while
-   * that's the page showing.
+   * The tab's total, every one of the game's mods a mod manager can install, which doesn't depend
+   * on the preset or its sort: always the all-time preset's first page, the very query above while
+   * that's open.
    */
-  const allMods = useQuery({
+  const allMods = useInfiniteQuery({
     ...modSearchQuery(
       api,
       searchFor({
         gameDomainName: searchedGame,
         sort: PRESET_SORTS[COUNTED_PRESET],
         filters: PRESET_FILTERS[COUNTED_PRESET],
-        page: 1,
         rangeFrom,
       }),
+      MODS_PER_PAGE,
     ),
-    select: (result) => result.meta.total_count,
+    select: (result) => result.pages[0]?.meta.total_count,
   });
 
-  const firstPage = modSearchQuery(
-    api,
-    searchFor({ gameDomainName: searchedGame, sort, filters, page: 1, rangeFrom }),
-  );
-  const pageTotal =
-    mods.data?.meta.total_count ?? queryClient.getQueryData(firstPage.queryKey)?.meta.total_count;
+  const pages = mods.isPlaceholderData ? undefined : mods.data?.pages;
+  const loaded = useMemo(() => uniqueMods(mods.data?.pages), [mods.data?.pages]);
+  const status = getListingStatus({ query: mods, isInfinite: true, itemCount: loaded.length });
 
   return {
-    mods: mods.data?.mods ?? [],
-    totalCount: pageTotal ?? 0,
+    ...views,
+    searchText,
+    searchQuery,
+    setSearchText: (text: string) => dispatch(setBrowseModSearchText(text)),
+    searchKey: JSON.stringify([views.viewId, search.queryKey, restarts]),
+    mods: loaded,
+    totalCount: mods.data?.pages[0]?.meta.total_count ?? 0,
     allModsTotal: allMods.data ?? 0,
-    loading: mods.isFetching,
-    error: mods.error,
-    retry: () => void mods.refetch(),
-    preset,
-    selectPreset,
-    sort,
-    setSort,
-    canResetSort: !isSameSort(sort, PRESET_SORTS[preset]),
-    resetSort,
-    filters,
-    setFilters,
-    activeFilterCount: countFilters(filters),
-    changedFilterCount: countChangedFilters(filters, preset),
-    resetFilters,
-    currentPage,
-    setCurrentPage,
+    status,
+    pagesLoaded: pages?.length ?? 0,
+    loadMore: () => {
+      if (LOAD_MORE_STATUSES.includes(status)) {
+        void mods.fetchNextPage({ cancelRefetch: false });
+      }
+    },
+    retry: () => {
+      if (mods.isFetchNextPageError && isRefusedCursor(mods.error)) {
+        queryClient.setQueryData(search.queryKey, (data) =>
+          data ? { pages: data.pages.slice(0, 1), pageParams: data.pageParams.slice(0, 1) } : data,
+        );
+        setRestarts((count) => count + 1);
+        void mods.refetch();
+        return;
+      }
+
+      void (mods.isFetchNextPageError ? mods.fetchNextPage() : mods.refetch());
+    },
   };
 };
-
-export type IModSearch = ReturnType<typeof useModSearch>;

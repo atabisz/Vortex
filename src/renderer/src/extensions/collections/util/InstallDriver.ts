@@ -20,12 +20,14 @@ import {
   getFailedRequiredMods,
   isActiveSessionStalled,
 } from "../../../util/collectionInstallSessionSelectors";
+import { formatCollectionSource } from "../../../util/collectionMembershipSelectors";
 import {
   reconstructSessionMods,
   resyncCollectionSessionRules,
 } from "../../../util/collectionSessionReconstruct";
 import { markCollectionMemberSkipped } from "../../../util/collectionSkip";
 import Debouncer from "../../../util/Debouncer";
+import { clearErrorContext, setErrorContext } from "../../../util/errorHandling";
 import { getSafe, setSafe } from "../../../util/storeHelper";
 import { batchDispatch } from "../../../util/util";
 import { discoveryByGame } from "../../gamemode_management/selectors";
@@ -67,6 +69,13 @@ import InfoCache from "./InfoCache";
 import { readCollection } from "./readCollection";
 import { getUnfulfilledNotificationId } from "./util";
 
+/**
+ * The error-context key naming the collection being installed. Reported as
+ * `context.installingCollection`. The context is global, so every error raised while the install
+ * runs carries it, related or not: the name says "installing" so it isn't read as the cause.
+ */
+const INSTALLING_COLLECTION_ERROR_CONTEXT = "installingCollection";
+
 export type Step =
   | "prepare"
   | "changelog"
@@ -77,6 +86,20 @@ export type Step =
   | "review";
 
 export type UpdateCB = () => void;
+
+/**
+ * Whether every member of the given types has a decided outcome (see isTerminalMemberStatus). The
+ * completion decision for both a tracked install, from its session, and a paused one, from the
+ * statuses reconstructSessionMods rebuilds.
+ */
+function membersSettled(
+  members: ICollectionModInstallInfo[],
+  types: Array<ICollectionModInstallInfo["type"]>,
+): boolean {
+  return members
+    .filter((member) => types.includes(member.type))
+    .every((member) => isTerminalMemberStatus(member.status));
+}
 
 class InstallDriver {
   private mApi: IExtensionApi;
@@ -282,7 +305,8 @@ class InstallDriver {
           this.mCollection?.installationPath !== undefined &&
           dependent.reference.description !== undefined
         ) {
-          applyPatches(
+          // not awaited here: deployments wait for running patches instead (will-deploy)
+          void applyPatches(
             api,
             this.mCollection,
             gameId,
@@ -665,19 +689,37 @@ class InstallDriver {
     const types: Array<ICollectionModInstallInfo["type"]> = recommendations
       ? ["requires", "recommends"]
       : ["requires"];
-    return Object.values(session.mods)
-      .filter((mod) => types.includes(mod.type))
-      .every((mod) => isTerminalMemberStatus(mod.status));
+    return membersSettled(Object.values(session.mods), types);
   }
 
   private async onDidInstallDependencies(gameId: string, modId: string, recommendations: boolean) {
     const mods = this.mApi.getState().persistent.mods[gameId];
 
-    if (mods[modId]?.type === MOD_TYPE) {
-      log("info", "did install dependencies", { gameId, modId });
+    if (mods[modId]?.type !== MOD_TYPE) {
+      return;
     }
+    log("info", "did install dependencies", { gameId, modId });
 
-    if (this.mCollection !== undefined && modId === this.mCollection.id) {
+    // Decided before the branches below, which can stop the driver and clear the session.
+    // A pause or cancel also ends the dependency round, with most members still missing; applying
+    // the collection then would skip the rules of every missing member and deploy a partial set.
+    // Untracked, there is no session to ask, so its member statuses are rebuilt from the
+    // installed mods and downloads the same way a session is.
+    const tracked = this.mCollection !== undefined && modId === this.mCollection.id;
+    const requiredComplete = tracked
+      ? this.isInstallComplete(false)
+      : membersSettled(
+          Object.values(
+            reconstructSessionMods({
+              rules: mods[modId].rules ?? [],
+              mods,
+              downloads: this.mApi.getState().persistent.downloads.files,
+            }),
+          ),
+          ["requires"],
+        );
+
+    if (tracked) {
       // update the stored collection because it might have been updated as part of the
       // dependency installation
       this.mLastCollection = this.mCollection = mods[modId];
@@ -709,6 +751,13 @@ class InstallDriver {
         }
         this.mApi.events.emit("trigger-test-run", "collections-changed");
       }
+    }
+
+    if (!requiredComplete) {
+      // finalized on the round that completes it (a resume); members installed meanwhile get
+      // their rules when they install (applyCollectionRulesForMod)
+      log("info", "collection incomplete, not postprocessing yet", { gameId, modId });
+      return;
     }
 
     await this.finalizeInstalledCollection(gameId, modId, mods);
@@ -769,6 +818,7 @@ class InstallDriver {
     outcome: "cancelled" | "paused" = "cancelled",
     context: CollectionInstallOutcomeContext = {},
   ) {
+    clearErrorContext(INSTALLING_COLLECTION_ERROR_CONTEXT);
     this.mPostprocessing = false;
     if (this.mCollection !== undefined) {
       this.mApi.dismissNotification(INSTALLING_NOTIFICATION_ID + this.mCollection.id);
@@ -820,6 +870,7 @@ class InstallDriver {
       return started;
     } finally {
       if (started === false) {
+        clearErrorContext(INSTALLING_COLLECTION_ERROR_CONTEXT);
         this.mOnStop?.();
       }
     }
@@ -917,6 +968,17 @@ class InstallDriver {
       }
     }
 
+    // Errors raised from here until the install stops name the collection, so a failure can be
+    // traced to the collections it happens in. It says when the error happened, not what caused it.
+    const collectionSlug = this.collectionSlug;
+    const revisionNumber = this.revisionNumber;
+    if (collectionSlug !== undefined && revisionNumber !== undefined) {
+      setErrorContext(
+        INSTALLING_COLLECTION_ERROR_CONTEXT,
+        formatCollectionSource({ collectionSlug, revisionNumber }),
+      );
+    }
+
     this.mApi.events.emit("will-install-collection", gameId, collection.id);
 
     this.mApi.events.emit("view-collection", collection.id);
@@ -1007,16 +1069,35 @@ class InstallDriver {
     // undecided optionals are defaulted. A fresh install also resets a selection (ignored:false)
     // left over from an earlier, finished install: the flag lives on the collection mod, shared by
     // every profile, so otherwise an old "yes" installs the optionals before the prompt and a "no"
+<<<<<<< HEAD
     // there can't take it back. Optionals already installed keep their flag. Reuses the shared
     // skip entry point (writes the durable rule flag + session status) now that the session exists.
+=======
+    // there can't take it back. Optionals already installed and enabled in this profile keep their
+    // flag. One installed but not enabled here (by another profile, or turned off in this one) is
+    // reset like one that isn't installed: the install enables installed selected optionals in the
+    // profile, so a kept "yes" would turn it on before the prompt. Reuses the shared skip entry
+    // point (writes the durable rule flag + session status) now that the session exists.
+>>>>>>> v2.12.0
     const isResume = isCollectionInstallResume(this.mApi, {
       archiveId: collection.archiveId,
       collectionModId: collection.id,
       gameId: this.mGameId,
     });
+<<<<<<< HEAD
     for (const rule of optional) {
       const installed = sessionModInfo[modRuleId(rule)]?.status === "installed";
       if (rule.ignored === undefined || (!isResume && rule.ignored === false && !installed)) {
+=======
+    const modState = this.mApi.getState().persistent.profiles[profile.id]?.modState ?? {};
+    for (const rule of optional) {
+      const info = sessionModInfo[modRuleId(rule)];
+      const enabledHere =
+        info?.status === "installed" &&
+        info.modId !== undefined &&
+        modState[info.modId]?.enabled === true;
+      if (rule.ignored === undefined || (!isResume && rule.ignored === false && !enabledHere)) {
+>>>>>>> v2.12.0
         markCollectionMemberSkipped(this.mApi, { reference: rule.reference });
       }
     }
@@ -1126,6 +1207,7 @@ class InstallDriver {
         ? "completed"
         : "failed";
     this.completeInstallationTracking(outcome);
+    clearErrorContext(INSTALLING_COLLECTION_ERROR_CONTEXT);
     this.mCollection = undefined;
     this.setDependentMods([]);
     this.mInstallDone = true;

@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 import { NexusGameId } from "@vortex/shared";
+=======
+import type { NexusGameId } from "@vortex/shared";
+>>>>>>> v2.12.0
 import memoizeOne from "memoize-one";
 import { createCachedSelector } from "re-reselect";
 import { createSelector } from "reselect";
@@ -21,11 +25,19 @@ export function discovered(state: IState): { [id: string]: IDiscoveryResult } {
 
 // memoized on the available-list identity: the catalog array is only replaced
 // when its data changes, so the returned Set is stable between those
+<<<<<<< HEAD
 const cachedExtensionGameIds = memoizeOne((available: { gameId?: number }[]) => {
   const gameIds = new Set<NexusGameId>();
   for (const ext of available) {
     if (ext.gameId !== undefined) {
       gameIds.add(NexusGameId(ext.gameId));
+=======
+const cachedExtensionGameIds = memoizeOne((available: { gameId?: NexusGameId }[]) => {
+  const gameIds = new Set<NexusGameId>();
+  for (const ext of available) {
+    if (ext.gameId !== undefined) {
+      gameIds.add(ext.gameId);
+>>>>>>> v2.12.0
     }
   }
   return gameIds;

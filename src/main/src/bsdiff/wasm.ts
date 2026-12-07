@@ -15,6 +15,7 @@ export function loadWasm(wasmBytes: BufferSource): WebAssembly.Module {
   return new WebAssembly.Module(wasmBytes);
 }
 
+<<<<<<< HEAD
 // the last lines hdiffz printed, which name what went wrong
 function failureText(log: string): string {
   return log
@@ -23,6 +24,21 @@ function failureText(log: string): string {
     .filter((line) => line !== "")
     .slice(-3)
     .join("; ");
+=======
+// long enough for everything hdiffz prints when it fails, short enough for an error report
+const MAX_FAILURE_TEXT = 2000;
+
+// Everything hdiffz printed, on one line. The lines that name what went wrong, such as
+// `fopen fail, errno:10, ...` and `open oldFile for read ERROR!`, go to unbuffered stderr
+// and land above the buffered stdout summary, so keeping only the last lines drops them.
+function failureText(log: string): string {
+  const text = log
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .join("; ");
+  return text.length > MAX_FAILURE_TEXT ? `${text.slice(0, MAX_FAILURE_TEXT)}...` : text;
+>>>>>>> v2.12.0
 }
 
 /**

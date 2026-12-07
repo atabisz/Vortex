@@ -1,5 +1,6 @@
 import * as path from "node:path";
 
+import type { NexusGameDomain, NexusGameId } from "@vortex/shared";
 import * as semver from "semver";
 
 import type { IAvailableExtension, IRegisteredExtension } from "@/types/extensions";
@@ -177,6 +178,12 @@ export function getMissingOptionalExtensions(
 type ExtensionUpdate = { key: string; installed: IExtensionState; available: IAvailableExtension };
 
 function isNewer(installed: IExtensionState, available: IAvailableExtension): boolean {
+  // the stored version is reset to info.json's on start, which can differ from the catalog's for
+  // the same file, so file ids decide where both are known: a higher one is a newer upload
+  if (Number.isFinite(installed.fileId) && Number.isFinite(available.fileId)) {
+    return available.fileId > installed.fileId;
+  }
+
   const installedVersion = semver.coerce(installed.version);
   const availableVersion = semver.coerce(available.version);
   if (installedVersion === null || availableVersion === null) return false;
@@ -194,6 +201,37 @@ export function findUpdatableExtensions(
     const available = findInCatalog(catalog, { modId: installed.modId });
     if (available !== undefined && isNewer(installed, available)) {
       result.push({ key, installed, available });
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Find installed extensions whose Nexus Mods game is missing or differs from what the catalog
+ * names for their mod. Only entries that name both the game's id and its domain count, as the
+ * domain is empty until the games list has loaded.
+ */
+export function findNexusBackfill(
+  installedExtensions: Record<string, IExtensionState>,
+  catalog: IAvailableExtension[],
+): Array<{ key: string; nexus: { gameId: NexusGameId; gameDomain: NexusGameDomain } }> {
+  const result: Array<{
+    key: string;
+    nexus: { gameId: NexusGameId; gameDomain: NexusGameDomain };
+  }> = [];
+
+  for (const [key, installed] of Object.entries(installedExtensions)) {
+    if (installed.modId === undefined || installed.remove) continue;
+
+    const available = findInCatalog(catalog, { modId: installed.modId });
+    if (available?.gameId === undefined || available.gameDomain === undefined) continue;
+
+    if (
+      installed.nexus?.gameId !== available.gameId ||
+      installed.nexus?.gameDomain !== available.gameDomain
+    ) {
+      result.push({ key, nexus: { gameId: available.gameId, gameDomain: available.gameDomain } });
     }
   }
 

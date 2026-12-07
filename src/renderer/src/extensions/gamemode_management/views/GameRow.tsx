@@ -5,6 +5,8 @@ import { ListGroupItem, Media } from "react-bootstrap";
 import { Provider } from "react-redux";
 
 import Icon from "@/controls/Icon";
+import { numericNexusGameId } from "@/extensions/analytics/mixpanel/numericGameId";
+import type { IAvailableExtension } from "@/types/extensions";
 import { Image } from "@/ui/components/image/Image";
 import { Popover } from "@/ui/components/popover/Popover";
 import { PopoverButton } from "@/ui/components/popover/PopoverButton";
@@ -14,30 +16,56 @@ import { Tooltip } from "@/ui/components/tooltip/Tooltip";
 import { ComponentEx } from "../../../controls/ComponentEx";
 import IconBar from "../../../controls/IconBar";
 import type { IActionDefinition } from "../../../types/IActionDefinition";
-import opn from "../../../util/opn";
 import type { IMod } from "../../mod_management/types/IMod";
+<<<<<<< HEAD
 import { setGameAddOrigin, setGameAddStore } from "../actions/session";
+=======
+import {
+  clearGameAddStore,
+  setGameAddExtension,
+  setGameAddOrigin,
+  setGameAddStore,
+} from "../actions/session";
+import type { IGameSection } from "../components/GameCard";
+>>>>>>> v2.12.0
 import { TierZeroRowBadge } from "../components/TierZeroIndicator";
 import type { GameSource } from "../types/GameSource";
 import type { IDiscoveryResult } from "../types/IDiscoveryResult";
 import type { IGameStored } from "../types/IGameStored";
 import { gameArtURL } from "../util/gameArtURL";
+import {
+  createGamesPageTracker,
+  PRIMARY_ACTION_BY_SECTION,
+  type TileActionPlacement,
+} from "../util/games_page_tracker/gamesPageTracker";
 import GameInfoPopover from "./GameInfoPopover";
 
 export interface IProps {
   t: TFunction;
+<<<<<<< HEAD
   game: IGameStored;
   /**
    * The store the detected-games response matched the game on, named until discovery
    * finds the game and names the store itself.
    */
   detectedStore?: string;
+=======
+  /** A tile for a game nothing is registered for carries the catalog's extension for it */
+  game: IGameStored & { extension?: IAvailableExtension };
+>>>>>>> v2.12.0
   discovery?: IDiscoveryResult;
+  /**
+   * The store the detected-games response matched the game on, named until discovery
+   * finds the game and names the store itself.
+   */
+  detectedStore?: string;
   mods?: { [modId: string]: IMod };
   active: boolean;
   type: string;
   /** Which Games page list the row is in, recorded for the app_game_manage event. */
   source?: GameSource;
+  /** The Games page section the row is in, for the row's analytics. */
+  section: IGameSection;
   onRefreshGameInfo: (gameId: string) => PromiseLike<void>;
   onBrowseGameLocation: (gameId: string) => PromiseLike<void>;
 }
@@ -116,7 +144,7 @@ class GameRow extends ComponentEx<IProps, {}> {
                   </Tooltip>
 
                   <PopoverPanel anchor={{ gap: 8, to: "bottom end" }} className="popover-game-info">
-                    <div className="popover-content">
+                    <div className="popover-content" onClickCapture={this.reportHideToggle}>
                       <Provider store={this.context.api.store}>
                         <IconBar
                           buttonType="text"
@@ -129,6 +157,7 @@ class GameRow extends ComponentEx<IProps, {}> {
                           orientation="vertical"
                           staticElements={[]}
                           t={t}
+                          onAction={this.reportMenuAction}
                         />
 
                         <GameInfoPopover game={game} t={t} onRefreshGameInfo={onRefreshGameInfo} />
@@ -150,6 +179,7 @@ class GameRow extends ComponentEx<IProps, {}> {
               showAll={true}
               staticElements={[]}
               t={t}
+              onAction={this.reportLeadAction}
             />
           </Media.Right>
         </Media>
@@ -159,7 +189,7 @@ class GameRow extends ComponentEx<IProps, {}> {
 
   private openLocation = () => {
     const { discovery } = this.props;
-    opn(discovery.path).catch(() => null);
+    window.api.shell.openFile(discovery.path);
   };
 
   // Click capture, because the list layout's add button sits inside IconBar, whose
@@ -171,13 +201,53 @@ class GameRow extends ComponentEx<IProps, {}> {
       return;
     }
     const { dispatch } = this.context.api.store;
+<<<<<<< HEAD
     dispatch(setGameAddOrigin(game.id, source));
+=======
+    // Every click starts a new pick, so an earlier tile's store or extension isn't used for this one
+    dispatch(clearGameAddStore());
+    dispatch(setGameAddOrigin(game.id, source));
+    dispatch(setGameAddExtension(game.extension ?? null));
+>>>>>>> v2.12.0
     // Discovery's store wins, as on the tile: it's the copy Vortex will manage.
     const store = discovery?.store ?? detectedStore;
     if (source === "detected_list" && store !== undefined) {
       dispatch(setGameAddStore(VortexGameId(game.id), store));
     }
   };
+
+  // The row's first button is what a tile leads with, so it reports under the same
+  // name; any after it, which a tile files in its menu, and the popover's buttons are
+  // named by their registered title.
+  private reportLeadAction = (action: IActionDefinition, index: number) =>
+    this.reportAction(
+      "primary",
+      index === 0 ? PRIMARY_ACTION_BY_SECTION[this.props.section] : action.title,
+    );
+
+  private reportMenuAction = (action: IActionDefinition) => this.reportAction("menu", action.title);
+
+  // Click capture, because Hide is a registered component (HideGameIcon), whose click
+  // never reaches onAction. Named as a tile's menu names it, by what it's about to do.
+  private reportHideToggle = (event: React.MouseEvent) => {
+    const { discovery, game } = this.props;
+    if ((event.target as Element).closest(`#hide-${CSS.escape(game.id)}`) !== null) {
+      this.reportAction("menu", discovery?.hidden ? "show" : "hide");
+    }
+  };
+
+  private reportAction(placement: TileActionPlacement, action: string) {
+    const { detectedStore, discovery, game, section } = this.props;
+    createGamesPageTracker(this.context.api).trackTileAction({
+      section,
+      layout: "list",
+      placement,
+      action,
+      game_id: numericNexusGameId(game.id),
+      // Discovery's store wins, as on the tile: it's the copy Vortex will manage.
+      game_store: discovery?.store ?? detectedStore ?? null,
+    });
+  }
 
   private changeLocation = () => {
     this.props.onBrowseGameLocation(this.props.game.id);

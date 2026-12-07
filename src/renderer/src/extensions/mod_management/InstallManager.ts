@@ -12,7 +12,7 @@ import {
   getErrorMessageOrDefault,
   unknownToError,
 } from "@vortex/shared";
-import { parseError } from "@vortex/shared";
+import { parseError, VortexModStagingFolder } from "@vortex/shared";
 import { AlreadyDownloaded, InsufficientDiskSpace } from "@vortex/shared/errors";
 import * as _ from "lodash";
 import type { IHashResult, ILookupResult, IRule } from "modmeta-db";
@@ -96,6 +96,7 @@ import {
   isCollectionPhaseComplete,
   isCollectionPhaseSettledSuccessfully,
 } from "../../util/collectionInstallSessionSelectors";
+import { formatCollectionSource } from "../../util/collectionMembershipSelectors";
 import { resyncCollectionSessionRules } from "../../util/collectionSessionReconstruct";
 import type { CollectionInstallOutcome } from "../../util/collectionSessionWrite";
 import {
@@ -189,9 +190,11 @@ import type { IInstallationDetails, InstallFunc } from "./types/InstallFunc";
 import type { IReplaceChoice, ReplaceChoice } from "./types/IReplaceChoice";
 import type { ISupportedResult, ITestSupportedDetails, TestSupported } from "./types/TestSupported";
 import { calculateModSize } from "./util/calculate_mod_size/calculateModSize.util";
+import { isUsedByOtherCollection } from "./util/collection_membership/collectionMembership";
 import { getCSharpScriptAllowListForGame } from "./util/cSharpScriptAllowList";
 import gatherDependencies, {
   findDownloadByRef,
+  installedSelectedOptionals,
   lookupFromDownload,
   selectedOptionalRules,
 } from "./util/dependencies";
@@ -210,7 +213,10 @@ import queryGameId from "./util/queryGameId";
 import { reconcileOrphanedArchive } from "./util/reconcileOrphanedArchive";
 import { selectRequeueCandidates } from "./util/requeueCandidates";
 import { OPTIONAL_PHASE, rulePhase } from "./util/rulePhase";
+<<<<<<< HEAD
 import { stagingDirHasFiles } from "./util/stagingIntegrity";
+=======
+>>>>>>> v2.12.0
 import { createUserWaitTracker, selectStalledMemberInstalls } from "./util/stallWatchdog";
 import testModReference, {
   completeModRef,
@@ -414,6 +420,25 @@ function findCollectionByDownload(
     return null;
   }
   return { collectionMod, matchingRule: matchingRule.rule, gameId };
+}
+
+/**
+ * The collection an install belongs to, as `slug@revision`, for telemetry. Empty when the install
+ * isn't a collection member or the collection never came from the site.
+ */
+function collectionOfInstall(
+  state: IState,
+  profile: IProfile | undefined,
+  sourceModId: string | undefined,
+): string {
+  if (profile?.gameId === undefined || sourceModId === undefined) {
+    return "";
+  }
+  const { collectionSlug, revisionNumber } =
+    state.persistent.mods[profile.gameId]?.[sourceModId]?.attributes ?? {};
+  return collectionSlug !== undefined && revisionNumber !== undefined
+    ? formatCollectionSource({ collectionSlug, revisionNumber })
+    : "";
 }
 
 /**
@@ -1379,6 +1404,7 @@ class InstallManager {
               "mod.archiveId": archiveId ?? "",
               "mod.numericModId": dlInfo?.modInfo?.nexus?.ids?.modId ?? "",
               "mod.fileId": dlInfo?.modInfo?.nexus?.ids?.fileId ?? "",
+              "mod.collection": collectionOfInstall(api.getState(), currentProfile, sourceModId),
               "mod.installerChoices":
                 fullInfo.choices != null ? JSON.stringify(fullInfo.choices) : "",
               "mod.hasPatches": fullInfo.patches != null,
@@ -1779,7 +1805,19 @@ class InstallManager {
                   installContext.setInstallPathCB(modId, destinationPath);
                   tempPath = destinationPath + ".installing";
                   details.previousAttributes = fullInfo.previous;
+                  details.stagingFolder = VortexModStagingFolder(modId);
+                  // the previous version stops deploying when the version choice above ran: it's
+                  // removed (replace) or disabled (install), though it may still be in the
+                  // manifest until the next deployment. Without that choice it stays, and is
+                  // another mod as far as conflicts go.
+                  details.previousStagingFolder =
+                    existingMod !== undefined &&
+                    installProfile !== undefined &&
+                    existingMod.installationPath
+                      ? VortexModStagingFolder(existingMod.installationPath)
+                      : undefined;
                   details.archiveId = archiveId ?? undefined;
+                  details.installId = dummyArchiveId;
                   return this.installInner(
                     api,
                     archivePath,
@@ -1936,7 +1974,14 @@ class InstallManager {
                   }
                   this.setModSize(api, modId, installGameId);
                   promiseCallback?.(null, modId);
-                  api.events.emit("did-install-mod", installGameId, archiveId, modId, modInfo);
+                  api.events.emit(
+                    "did-install-mod",
+                    installGameId,
+                    archiveId,
+                    modId,
+                    modInfo,
+                    dummyArchiveId,
+                  );
                   return null;
                 })
                 .catch((err) => {
@@ -2258,6 +2303,7 @@ class InstallManager {
     }
 
     this.repairRules(api, mod, gameId);
+    this.enableInstalledSelectedOptionals(api, profile, gameId, mod);
 
     const installPath = this.mGetInstallPath(gameId);
     log("info", "start installing dependencies", { modId });
@@ -2340,6 +2386,121 @@ class InstallManager {
           }),
       ),
     );
+  }
+
+  /**
+   * Enable, in the profile a collection is installed to, the selected optional members whose mod is
+   * already installed. Nothing else does: the dependency gather only covers required rules, and
+   * driveSelectedOptionals only drives members that still need a download. Without this, an optional
+   * installed by another profile or an earlier revision counts as installed but stays disabled here.
+   *
+   * Everything goes out in one batch: a collection can have hundreds of such members, and enabling
+   * them one at a time re-renders and persists once per mod.
+   */
+  private enableInstalledSelectedOptionals(
+    api: IExtensionApi,
+    profile: IProfile,
+    gameId: string,
+    collection: IMod,
+  ): void {
+    if (collection.type !== "collection") {
+      return;
+    }
+    const state = api.getState();
+    const mods = state.persistent.mods[gameId] ?? {};
+    const modState = state.persistent.profiles[profile.id]?.modState ?? {};
+    const toEnable = installedSelectedOptionals(collection.rules ?? [], mods)
+      .map(({ mod }) => ({ modId: mod.id, archiveId: mod.archiveId }))
+      .filter(({ modId }) => modState[modId]?.enabled !== true);
+    if (toEnable.length === 0) {
+      return;
+    }
+    const { actions, replaced } = this.enableReplacingVariants(api, gameId, profile.id, toEnable);
+    log("info", "enabling installed optional collection members", {
+      collectionId: collection.id,
+      profileId: profile.id,
+      count: toEnable.length,
+      supersededVariants: replaced.size,
+    });
+    batchDispatch(api.store, actions);
+    this.emitVariantsReplaced(api, gameId, replaced);
+  }
+
+  /**
+   * The actions that enable mods in a profile, each replacing the other installed copies (variants)
+   * of its archive that are enabled there: variants of one archive conflict, so only one is on at a
+   * time. A variant that is itself being enabled stays on. Returns the actions rather than
+   * dispatching them, so a caller can batch them with its own; once they are dispatched, report the
+   * replaced variants with emitVariantsReplaced.
+   */
+  private enableReplacingVariants(
+    api: IExtensionApi,
+    gameId: string,
+    profileId: string,
+    mods: Array<{ modId: string; archiveId: string }>,
+  ): { actions: Redux.Action[]; replaced: Set<string> } {
+    const modState = api.getState().persistent.profiles[profileId]?.modState ?? {};
+    const enabling = new Set(mods.map(({ modId }) => modId));
+    const replaced = new Set<string>();
+    for (const { archiveId } of mods) {
+      for (const variantId of this.checkModVariantsExist(api, gameId, archiveId)) {
+        if (!enabling.has(variantId) && modState[variantId]?.enabled === true) {
+          replaced.add(variantId);
+        }
+      }
+    }
+    return {
+      actions: [
+        ...Array.from(replaced, (id) => setModEnabled(profileId, id, false)),
+        ...Array.from(enabling, (id) => setModEnabled(profileId, id, true)),
+      ],
+      replaced,
+    };
+  }
+
+  /**
+   * The actions that enable a settled dependency in the profile its install targets (the dependency
+   * batch's profile, else the active one), replacing its archive's other variants there. With no
+   * such profile it is enabled in every profile of the game where the mod depending on it is.
+   */
+  private enableDependencyActions(
+    api: IExtensionApi,
+    gameId: string,
+    sourceModId: string,
+    modId: string,
+    archiveId: string,
+  ): { actions: Redux.Action[]; replaced: Set<string> } {
+    const state = api.getState();
+    const batchContext = getBatchContext(
+      ["install-dependencies", "install-collections", "install-recommendations"],
+      "",
+    );
+    const targetProfileId = batchContext?.get<string>("profileId") ?? activeProfile(state)?.id;
+    const targetProfile = targetProfileId ? profileById(state, targetProfileId) : undefined;
+    const profileIds =
+      targetProfile !== undefined
+        ? [targetProfile.id]
+        : Object.values(state.persistent.profiles)
+            .filter((prof) => prof.gameId === gameId && prof.modState?.[sourceModId]?.enabled)
+            .map((prof) => prof.id);
+
+    const actions: Redux.Action[] = [];
+    const replaced = new Set<string>();
+    for (const profileId of profileIds) {
+      const forProfile = this.enableReplacingVariants(api, gameId, profileId, [
+        { modId, archiveId },
+      ]);
+      actions.push(...forProfile.actions);
+      forProfile.replaced.forEach((id) => replaced.add(id));
+    }
+    return { actions, replaced };
+  }
+
+  /** Disabling a replaced variant bypasses the mods-enabled event, so its change is reported here. */
+  private emitVariantsReplaced(api: IExtensionApi, gameId: string, modIds: Iterable<string>): void {
+    for (const id of modIds) {
+      emitModStateChanged(api, gameId, id, "disabled", "variant_replace");
+    }
   }
 
   private augmentRules(api: IExtensionApi, gameId: string, mod: IMod): Promise<IRule[]> {
@@ -2542,6 +2703,7 @@ class InstallManager {
       patches: dep.patches ?? dep.extra?.patches,
     });
 
+<<<<<<< HEAD
     const state = api.getState();
 
     const batchedActions = [];
@@ -2585,6 +2747,20 @@ class InstallManager {
     supersededVariantIds
       .filter((id) => id !== modId)
       .forEach((id) => emitModStateChanged(api, gameId, id, "disabled", "variant_replace"));
+=======
+    const { actions, replaced } = this.enableDependencyActions(
+      api,
+      gameId,
+      sourceModId,
+      modId,
+      downloadId,
+    );
+    batchDispatch(api.store, [
+      ...actions,
+      setModAttribute(gameId, modId, "installedAsDependency", true),
+    ]);
+    this.emitVariantsReplaced(api, gameId, replaced);
+>>>>>>> v2.12.0
 
     // Clear retry counter on successful installation
     this.mDependencyRetryCount.delete(installKey);
@@ -4284,6 +4460,8 @@ class InstallManager {
           hasInstructionsOverrideFile: overrideInstructionsFilePresentInArchive,
           modReference: details?.modReference,
           previousAttributes: details?.previousAttributes,
+          stagingFolder: details?.stagingFolder,
+          previousStagingFolder: details?.previousStagingFolder,
           archiveId: details?.archiveId,
           hasCSScripts: supportedInstaller?.hasCSScripts,
           hasXmlConfigXML: supportedInstaller?.hasXmlConfigXML,
@@ -5388,8 +5566,10 @@ class InstallManager {
         });
       }
 
-      // When installing as a dependency, check if the existing mod is enabled in a different profile.
-      // If so, create a variant so each profile can have its own version of the mod.
+      // When installing as a dependency, check whether the existing mod is still needed the way
+      // it is installed now: enabled in a different profile, or a member of another installed
+      // collection that asks for the install spec it has. If so, create a variant so the other
+      // profile or collection keeps its version of the mod instead of having it replaced.
       if (!choices && isDependency) {
         const activeSession = getCollectionActiveSession(api.getState());
         const targetProfileId = currentProfile?.id;
@@ -5402,8 +5582,17 @@ class InstallManager {
           profiles.some((prof) => getSafe(prof.modState, [modId, "enabled"], false)),
         );
 
-        if (isEnabledInOtherProfile && activeSession?.collectionId != null) {
-          // Create a variant so the other profile keeps its version
+        const usedByOtherCollection = isUsedByOtherCollection(
+          state.persistent.mods[gameId],
+          modIds,
+          activeSession?.collectionId,
+        );
+
+        if (
+          (isEnabledInOtherProfile || usedByOtherCollection) &&
+          activeSession?.collectionId != null
+        ) {
+          // Create a variant so the other profile or collection keeps its version
           const collectionMod =
             api.getState().persistent.mods?.[gameId]?.[activeSession.collectionId];
           const variantNum = installOptions.variantNumber?.toString() ?? "1";
@@ -5420,7 +5609,7 @@ class InstallManager {
             preserveChoices: true,
           });
         } else {
-          // No other profile uses this mod, safe to replace
+          // No other profile or collection uses this mod, safe to replace
           choices = Promise.resolve({
             action: "replace",
             remember: false,
@@ -6071,47 +6260,15 @@ class InstallManager {
               api.store.dispatch(setModAttribute(gameId, modId, "installedAsDependency", true));
             }
 
-            const state = api.getState();
-            const batchedActions = [];
-            // Enable the mod only for the target profile to avoid affecting other profiles
-            const batchContext = getBatchContext(
-              ["install-dependencies", "install-collections", "install-recommendations"],
-              "",
+            const { actions, replaced } = this.enableDependencyActions(
+              api,
+              gameId,
+              sourceModId,
+              modId,
+              downloadId,
             );
-            const targetProfileId =
-              batchContext?.get<string>("profileId") ?? activeProfile(state)?.id;
-            const targetProfile = targetProfileId ? profileById(state, targetProfileId) : undefined;
-
-            // Superseded variants disabled here; the same set is disabled in every affected
-            // profile, so it's computed once for both the dispatch and the analytics emit.
-            const supersededVariantIds = this.checkModVariantsExist(api, gameId, downloadId);
-            if (targetProfile) {
-              // Only modify the target profile - disable other variants and enable this one
-              for (const otherModId of supersededVariantIds) {
-                batchedActions.push(setModEnabled(targetProfile.id, otherModId, false));
-              }
-              batchedActions.push(setModEnabled(targetProfile.id, modId, true));
-            } else {
-              // Fallback: enable in profiles where source mod is enabled (original behavior)
-              const profiles = Object.values(api.getState().persistent.profiles).filter(
-                (prof) => prof.gameId === gameId && prof.modState?.[sourceModId]?.enabled,
-              );
-              profiles.forEach((prof) => {
-                for (const otherModId of supersededVariantIds) {
-                  batchedActions.push(setModEnabled(prof.id, otherModId, false));
-                }
-                batchedActions.push(setModEnabled(prof.id, modId, true));
-              });
-            }
-
-            batchDispatch(api.store, batchedActions);
-
-            // Disabling superseded variants bypasses the mods-enabled event; emit directly.
-            // checkModVariantsExist includes modId itself (it shares the archive) - exclude it,
-            // since it ends up enabled and its enable is covered by mods_installation_completed.
-            supersededVariantIds
-              .filter((id) => id !== modId)
-              .forEach((id) => emitModStateChanged(api, gameId, id, "disabled", "variant_replace"));
+            batchDispatch(api.store, actions);
+            this.emitVariantsReplaced(api, gameId, replaced);
 
             this.applyExtraFromRule(api, gameId, modId, {
               ...dep.extra,

@@ -47,5 +47,12 @@ describe("detectedInternalId", () => {
 
   it("falls back to the first registered game when none is installed", () => {
     expect(detectedInternalId(known, {}, NexusGameDomain("neverwinter"))).toBe("nwn");
+<<<<<<< HEAD
+=======
+  });
+
+  it("is undefined when no known game matches the domain", () => {
+    expect(detectedInternalId(known, {}, NexusGameDomain("emberville"))).toBeUndefined();
+>>>>>>> v2.12.0
   });
 });

@@ -43,11 +43,13 @@ import {
 import GroupingRow, { EMPTY_ID } from "./table/GroupingRow";
 import HeaderCell from "./table/HeaderCell";
 import { Table, TBody, TD, TH, THead, TR } from "./table/MyTable";
+import { registerTableAttribute } from "./table/registerTableAttribute";
 import { scrollContainerOf } from "./table/scrollContainer";
 import TableDetail from "./table/TableDetail";
 import TableRow from "./table/TableRow";
-import ToolbarIcon from "./ToolbarIcon";
+import ToolbarIcon from "./toolbar_icon/ToolbarIcon";
 import { UsageAlert } from "./UsageAlert";
+import type VisibilityProxy from "./VisibilityProxy";
 
 export type ChangeDataHandler = (rowId: string, attributeId: string, newValue: any) => void;
 
@@ -173,7 +175,7 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
   // when the pane mounts, which is before any row renders.
   private mScrollContainer: HTMLElement | null;
   private mHeaderRef: HTMLElement;
-  private mRowRefs: { [id: string]: HTMLElement } = {};
+  private mRowRefs: { [id: string]: VisibilityProxy } = {};
   private mLastSelectOnly: number = 0;
   private mLastDetailIds: string[] = [];
   private mDetailTimer: NodeJS.Timeout = null;
@@ -184,7 +186,11 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
   private mNextVisibility: { [id: string]: boolean } = {};
   private mDelayedVisibility: { [id: string]: boolean } = {};
   private mDelayedVisibilityTimer: NodeJS.Timeout;
+<<<<<<< HEAD
   private mScrollRetryTimer: NodeJS.Timeout = null;
+=======
+  private mScrollRetryTimer: NodeJS.Timeout | undefined;
+>>>>>>> v2.12.0
   private mProxyHeaderRef: HTMLElement;
   private mVisibleHeaderRef: HTMLElement;
   private mHeaderUpdateDebouncer: Debouncer;
@@ -280,9 +286,13 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
     this.detachScrollListeners();
     this.mMounted = false;
     this.mColumnReportDebouncer.clear();
+<<<<<<< HEAD
     // a pending scroll-to retry would otherwise measure a table that is gone
     clearTimeout(this.mScrollRetryTimer);
     this.mScrollRetryTimer = null;
+=======
+    clearTimeout(this.mScrollRetryTimer);
+>>>>>>> v2.12.0
   }
 
   public UNSAFE_componentWillReceiveProps(newProps: IProps) {
@@ -626,7 +636,7 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
 
   private scrollTo = (id: string, mayRetry?: boolean) => {
     try {
-      const node = ReactDOM.findDOMNode(this.mRowRefs[id]) as HTMLElement;
+      const node = this.mRowRefs[id]?.element ?? null;
       if (node !== null) {
         this.scrollToItem(node, false);
       } else if (mayRetry !== false) {
@@ -1023,8 +1033,13 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
         // the previously selected row might no longer be visible, which would cause
         // an exception when trying to find the associated dom node
         const lastIdx = sortedRows.indexOf(lastSelected.rowId);
+<<<<<<< HEAD
         if (lastIdx !== -1) {
           const selectedNode = ReactDOM.findDOMNode(this.mRowRefs[lastSelected.rowId]) as Element;
+=======
+        const selectedNode = this.mRowRefs[lastSelected.rowId].element;
+        if (lastIdx !== -1 && selectedNode !== null) {
+>>>>>>> v2.12.0
           visibleLineCount = this.rowScroller().clientHeight / selectedNode.clientHeight;
           // account for the header. quite inaccurate.
           visibleLineCount -= 2;
@@ -1055,11 +1070,9 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
         evt.preventDefault();
         const groupId = evt.currentTarget.getAttribute("data-group") || undefined;
         const newItem = this.selectRelative(offset, groupId, evt.shiftKey);
-        if (this.mRowRefs[newItem] !== undefined && this.mMounted) {
-          this.scrollToItem(
-            ReactDOM.findDOMNode(this.mRowRefs[newItem]) as HTMLElement,
-            Math.abs(offset) > 1,
-          );
+        const newNode = this.mRowRefs[newItem]?.element ?? null;
+        if (newNode !== null && this.mMounted) {
+          this.scrollToItem(newNode, Math.abs(offset) > 1);
         }
       } else {
         const action = this.props.actions.find((iter) =>
@@ -1206,7 +1219,7 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
     this.mPinnedRef = ref;
   };
 
-  private setRowRef = (ref: any) => {
+  private setRowRef = (ref: VisibilityProxy | null) => {
     if (ref !== null) {
       this.mRowRefs[ref.props["data-rowid"]] = ref;
     }
@@ -1267,7 +1280,11 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
     return this.mScrollContainer ?? (document.scrollingElement as HTMLElement);
   }
 
+<<<<<<< HEAD
   private scrollToItem = (item: HTMLElement, smooth: boolean, iterations: number = 3) => {
+=======
+  private scrollToItem = (item: Element, smooth: boolean, iterations: number = 3) => {
+>>>>>>> v2.12.0
     const scroller = this.rowScroller();
     // Measured against the scroller rather than the item's offsetParent: the page around a
     // sticky-header table holds more than the table, so the two don't share an origin.
@@ -1294,7 +1311,11 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
     if (targetPos !== undefined && targetPos !== scroller.scrollTop) {
       if (smooth) {
         smoothScroll(scroller, targetPos, SuperTable.SCROLL_DURATION).then((cont: boolean) =>
+<<<<<<< HEAD
           cont && iterations > 0 && this.mMounted
+=======
+          cont && iterations > 0
+>>>>>>> v2.12.0
             ? this.scrollToItem(item, false, iterations - 1)
             : PromiseBB.resolve(),
         );
@@ -1307,7 +1328,10 @@ class SuperTable extends ComponentEx<IProps, IComponentState> {
           //  range after all.
           clearTimeout(this.mScrollRetryTimer);
           this.mScrollRetryTimer = setTimeout(() => {
+<<<<<<< HEAD
             this.mScrollRetryTimer = null;
+=======
+>>>>>>> v2.12.0
             this.scrollToItem(item, smooth, iterations - 1);
           }, 100);
         }
@@ -2141,14 +2165,6 @@ function mapDispatchToProps(dispatch: Redux.Dispatch): IActionProps {
     onSetCollapsedGroups: (tableId: string, collapsed: string[]) =>
       dispatch(setCollapsedGroups(tableId, collapsed)),
   };
-}
-
-function registerTableAttribute(instanceGroup: string, group: string, attribute: ITableAttribute) {
-  if (instanceGroup === group) {
-    return attribute;
-  } else {
-    return undefined;
-  }
 }
 
 function getTableState(state: IState, tableId: string) {

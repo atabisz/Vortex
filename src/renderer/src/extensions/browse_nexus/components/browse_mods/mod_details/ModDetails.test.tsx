@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Mod } from "@/extensions/nexus_integration/queries/mod/mod.query";
 import type { ModSummary } from "@/extensions/nexus_integration/queries/mod_search/modSearch.query";
@@ -20,6 +20,12 @@ vi.mock("@/extensions/nexus_integration/nexusV3Client", () => ({
   createVortexNexusV3Client: () => ({
     getModById: () => new Promise((resolve, reject) => mocks.pending.push({ resolve, reject })),
   }),
+}));
+
+// The install button has tests of its own.
+vi.mock("./mod_install_button/ModInstallButton", () => ({ ModInstallButton: () => null }));
+vi.mock("../../../hooks/use_mod_status/useModStatus.hook", () => ({
+  useModStatus: () => ({ installState: { kind: "none" }, status: "update" }),
 }));
 
 import type { IGalleryImage } from "./mod_gallery/ModGallery";
@@ -99,6 +105,10 @@ describe("ModDetails", () => {
     mocks.pending = [];
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("shows what the search returned while the mod loads", () => {
     renderComponent();
 
@@ -106,6 +116,14 @@ describe("ModDetails", () => {
     expect(screen.getByText("User Interface")).toBeInTheDocument();
     expect(screen.getByText("1k")).toBeInTheDocument();
     expect(screen.queryByText("better")).not.toBeInTheDocument();
+  });
+
+  it("titles the details with the mod's name, as a heading", () => {
+    renderComponent();
+
+    const title = screen.getByTestId("mod-details-title");
+    expect(title.tagName).toBe("H2");
+    expect(title).toHaveTextContent(summary.name);
   });
 
   it("holds the gallery's place, pulsing, until the mod's pictures load", async () => {
@@ -168,6 +186,12 @@ describe("ModDetails", () => {
     expect(screen.getByText("Adult")).toBeInTheDocument();
   });
 
+  it("says what the user has of the mod", () => {
+    renderComponent();
+
+    expect(screen.getByText("Update available")).toBeInTheDocument();
+  });
+
   it("keeps the search's counts when the mod's differ", async () => {
     renderComponent();
     await respond(
@@ -218,24 +242,17 @@ describe("ModDetails", () => {
 
   it("keeps its tabs and buttons above the part that scrolls, so they stay put", () => {
     renderComponent();
-    const scrollArea = screen
-      .getByRole("region", { name: "Mod details" })
-      .querySelector<HTMLElement>('[tabindex="-1"]');
+    const scrollArea = screen.getByTestId("mod-details-scroll-area");
 
     expect(scrollArea).toHaveClass("overflow-y-auto");
-    expect(scrollArea).not.toContainElement(screen.getByRole("tab", { name: "Details" }));
+    expect(scrollArea).not.toContainElement(screen.getByTestId("mod-details-tab-details"));
     expect(scrollArea).not.toContainElement(screen.getByRole("button", { name: "Open mod page" }));
   });
 
   it("asks to move focus back to the list on Left from the pane itself", async () => {
     const onFocusList = vi.fn();
     renderComponent(summary, onFocusList);
-    act(() =>
-      screen
-        .getByRole("region", { name: "Mod details" })
-        .querySelector<HTMLElement>('[tabindex="-1"]')!
-        .focus(),
-    );
+    act(() => screen.getByTestId("mod-details-scroll-area").focus());
 
     await userEvent.keyboard("{ArrowLeft}");
 
@@ -246,7 +263,7 @@ describe("ModDetails", () => {
     [
       "from the tabs, which use it",
       "{ArrowLeft}",
-      () => screen.getByRole("tab", { name: "Details" }),
+      () => screen.getByTestId("mod-details-tab-details"),
     ],
     [
       "with a modifier held",
@@ -272,7 +289,33 @@ describe("ModDetails", () => {
 
     expect(openUrl).toHaveBeenCalledWith("https://www.nexusmods.com/skyrimspecialedition/mods/1");
     expect(propertiesOf("browse_mods_mod_page_opened")).toEqual([{ mod_uid: "1704-1" }]);
-    vi.unstubAllGlobals();
+  });
+
+  it("counts sending the user to the mod's comments on the website from the Comments tab", async () => {
+    const openUrl = vi.fn();
+    vi.stubGlobal("api", { ...window.api, shell: { openUrl } });
+    renderComponent();
+
+    await userEvent.click(screen.getByTestId("mod-details-tab-comments"));
+    await userEvent.click(screen.getByTestId("mod-comments-website"));
+
+    expect(openUrl).toHaveBeenCalledWith(
+      "https://www.nexusmods.com/skyrimspecialedition/mods/1?tab=posts",
+    );
+    expect(propertiesOf("browse_mods_comments_opened")).toEqual([{ mod_uid: "1704-1" }]);
+  });
+
+  it("counts each change of tab once, with the tab it left, not a click on the open one", async () => {
+    renderComponent();
+
+    await userEvent.click(screen.getByTestId("mod-details-tab-comments"));
+    await userEvent.click(screen.getByTestId("mod-details-tab-comments"));
+    await userEvent.click(screen.getByTestId("mod-details-tab-details"));
+
+    expect(propertiesOf("browse_mods_details_tab_selected")).toEqual([
+      { mod_uid: "1704-1", tab: "comments", previous_tab: "details" },
+      { mod_uid: "1704-1", tab: "details", previous_tab: "comments" },
+    ]);
   });
 
   it("counts picking a picture in the gallery", async () => {

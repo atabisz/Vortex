@@ -1,6 +1,7 @@
 import * as path from "path";
 
-import type { VortexGameId } from "@vortex/shared";
+import type { NexusGameId } from "@vortex/shared";
+import { NexusGameDomain, type VortexGameId } from "@vortex/shared";
 import PromiseBB from "bluebird";
 import * as _ from "lodash";
 import type * as Redux from "redux";
@@ -30,10 +31,13 @@ import * as fs from "../../util/fs";
 import { activeProfile, discoveryByGame } from "../../util/selectors";
 import Steam from "../../util/Steam";
 import { normalizeStoreQuery } from "../../util/storeQuery";
+import { findInstalled } from "../extension_manager/queries";
 import { setPrimaryTool } from "../starter_dashlet/actions";
 import { discoveryFinished, discoveryProgress, setPhaseCount } from "./actions/discovery";
-import { clearGameDisabled, setGameDisabled, setKnownGames } from "./actions/session";
+import { setKnownGames } from "./actions/session";
 import { addDiscoveredGame, addDiscoveredTool, clearDiscoveredGame } from "./actions/settings";
+import { gameData } from "./gameData";
+import { nexusGameData } from "./queries";
 import type { IDiscoveryResult } from "./types/IDiscoveryResult";
 import type { IGameStored } from "./types/IGameStored";
 import type { IToolStored } from "./types/IToolStored";
@@ -118,7 +122,11 @@ export class GameModeManager {
     // didn't
   }
 
-  private dispatchKnownGames(): void {
+  /**
+   * store the registered games again, for what they are stored with that arrived after they were,
+   * such as the Nexus Mods game of an extension
+   */
+  public dispatchKnownGames(): void {
     if (this.mStore === null) {
       return;
     }
@@ -350,6 +358,7 @@ export class GameModeManager {
         return [];
       }
 
+<<<<<<< HEAD
       this.postDiscovery();
 
       // Steam may still be populating its library when Vortex starts on
@@ -375,6 +384,8 @@ export class GameModeManager {
         }
       }
 
+=======
+>>>>>>> v2.12.0
       // Detection runs last, and is forced so a scan always asks the endpoint afresh.
       await requestDetectedGames(this.mApi, { force: true });
       return results;
@@ -487,7 +498,6 @@ export class GameModeManager {
       .finally(() => {
         this.mStore.dispatch(discoveryFinished());
         this.mActiveSearch = null;
-        return this.postDiscovery();
       });
   }
 
@@ -502,42 +512,6 @@ export class GameModeManager {
       this.mActiveSearch.cancel();
       this.mActiveSearch = null;
     }
-  }
-
-  private postDiscovery() {
-    const { discovered } = this.mStore.getState().settings.gameMode;
-    this.mStore.dispatch(clearGameDisabled());
-    PromiseBB.map(Object.keys(discovered), (gameId) => {
-      if (discovered[gameId].path === undefined) {
-        return PromiseBB.resolve();
-      }
-
-      return getNormalizeFunc(discovered[gameId].path)
-        .then((normalize) => {
-          const discovery = discovered[gameId];
-          const game = getGame(gameId);
-          // game may be uninstalled here so game being undefined is fine
-          if (game?.overrides !== undefined) {
-            game.overrides.forEach((override) => {
-              if (
-                discovered[override]?.path !== undefined &&
-                normalize(discovered[override].path) === normalize(discovery.path)
-              ) {
-                this.mStore.dispatch(setGameDisabled(override, gameId));
-              }
-            });
-          }
-        })
-        .catch((err) => {
-          // error is probably that normalization failed. Considering how rarely this
-          // mechanism will be used, showing a notification feels like overkill
-          log("error", "failed to check if game should be overridden", {
-            gameId,
-            error: err.message,
-          });
-          return PromiseBB.resolve();
-        });
-    });
   }
 
   private ensureWritable(modPath: string): PromiseBB<void> {
@@ -641,11 +615,37 @@ export class GameModeManager {
       executable: game.executable(),
       environment,
       details,
+      nexus: this.nexusGameOf(game),
       shell: game.shell,
       contributed: game.contributed,
       final: game.final,
     };
   };
+
+  /**
+   * The Nexus Mods game a game is for. The one the extension catalog named for the game's
+   * installed extension wins over what the game declares itself.
+   */
+  private nexusGameOf(
+    game: IGame,
+  ): { gameId: NexusGameId; gameDomain: NexusGameDomain } | undefined {
+    const state = this.mStore.getState();
+
+    const extension =
+      game.extensionPath === undefined
+        ? undefined
+        : findInstalled(state.app.extensions ?? {}, { path: game.extensionPath })?.extension;
+    if (extension?.nexus !== undefined) {
+      return extension.nexus;
+    }
+
+    const declared: unknown = game.details?.nexusPageId;
+    return nexusGameData(
+      gameData(state),
+      game.id,
+      typeof declared === "string" && declared !== "" ? NexusGameDomain(declared) : undefined,
+    );
+  }
 
   private extractSteamId(game: IGame): string | undefined {
     const [first] = normalizeStoreQuery(game.queryArgs?.steam);

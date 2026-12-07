@@ -19,12 +19,8 @@ precedent.
 ## The public extension API
 
 If you change exported types in `types/api.ts` (for example
-`IMainPageOptions`), run `pnpm run api` and commit the regenerated
-`etc/vortex.api.md`. Add a one-line TSDoc `/** ... */` so the entry isn't
-`(undocumented)` in the report.
-
-This is the one renderer-specific step that isn't covered by the standard
-build/test/format loop.
+`IMainPageOptions`), run `pnpm run api` to confirm the public `.d.ts` still
+builds and typechecks.
 
 ## Files and structure
 
@@ -66,11 +62,13 @@ Prefer `@/` imports over relative imports, especially for deeply nested files.
   relative, alphabetical within each group). Don't fight it; run
   `pnpm run format`.
 - Unused vars and args are errors unless prefixed `_`.
-- **React imports:** if a file already has `import * as React from "react"`,
-  keep using `React.*` references - don't mix styles within a file. In files
-  without it, import what you need by name
-  (`import { useCallback, type ReactNode } from "react"`) and never add a new
-  `import * as React` or `import type * as React` line.
+- **React imports:** import what you need by name
+  (`import { useCallback, type ReactNode } from "react"`), plus the default
+  `React` in files with JSX, which the renderer's tsconfig compiles with the
+  classic transform (`"jsx": "react"`). Never add a new `import * as React` or
+  `import type * as React` line. A file that already has one either keeps
+  using `React.*` throughout, or moves wholesale to named imports when you're
+  changing it anyway - don't mix styles within a file.
 
 ## Styling
 
@@ -324,6 +322,14 @@ label, so selecting a tab stopped working as soon as the label was translated.
   page, see [design-system/page-migration.md](design-system/page-migration.md).
 - Optional menu extras are self-contained components (such as `menuBadge`) that
   subscribe to their own state.
+- The spine saves the last page open on Home and in each game by page id
+  (`settings.interface.lastPages`) and reopens it after a restart. So:
+    - The id defaults to the title. Renaming a page with no `id` sends users to
+      the first page once, so set an `id` if the title might change.
+    - `priority` orders the menu. It only picks where a game opens when nothing
+      is remembered for it.
+    - `visible()` must be right on the first render, or the remembered page is
+      skipped at startup.
 
 ## Accessibility
 
