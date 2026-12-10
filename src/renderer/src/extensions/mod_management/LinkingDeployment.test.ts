@@ -150,3 +150,25 @@ test("the purge cleanup visits each game folder once, however deep the tree", as
   expect(nodeFs.existsSync(h.inGame("meshes"))).toBe(false);
   expect(nodeFs.existsSync(h.inGame("SKSE"))).toBe(false);
 });
+
+test("files naming one new folder in different cases deploy into a single folder", async ({
+  makeDeployment,
+}) => {
+  const files: Record<string, string> = {};
+  for (let i = 0; i < 20; i++) {
+    files[`meshes/${i % 2 === 0 ? "LoadScreenArt" : "loadscreenart"}/screen${i}.nif`] = "mesh";
+  }
+  const h = makeDeployment({ files });
+
+  await h.deploy();
+
+  // a folder created mid-deployment must be found by the files deployed after it
+  const folders = nodeFs
+    .readdirSync(h.inGame("meshes"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+  expect(folders).toHaveLength(1);
+  expect(
+    nodeFs.readdirSync(h.inGame(`meshes/${folders[0]}`)).filter((name) => name.endsWith(".nif")),
+  ).toHaveLength(20);
+});

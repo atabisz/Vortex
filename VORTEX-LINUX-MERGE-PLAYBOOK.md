@@ -541,7 +541,24 @@ After a purge, and after a deploy that removed files, `postLinkPurge` walks the 
 
 `listDirectory` in `LinkingDeployment.ts` keeps `turbowalk` on win32 and uses `readdir(..., { withFileTypes: true })` elsewhere. A symlinked folder still isn't a directory, as with the fallback's `lstat`, so the walk never follows one. Test: `LinkingDeployment.test.ts` "visits each game folder once", mutation-checked (forcing the `turbowalk` branch fails it).
 
-**On a merge:** any new caller that passes `recurse: false`, `skipHidden` or `skipLinks` to `turbowalk` gets none of them on Linux. Check with `rg 'recurse:\s*false' src/`: the only hit should be the win32 branch of `listDirectory`.
+**On a merge:** any new caller that passes `recurse: false`, `skipHidden` or `skipLinks` to `turbowalk` gets none of them on Linux.
+
+---
+
+## §27 One deployment never creates two folders that differ only in case
+
+```bash
+bash scripts/linux-smoke.sh | grep -A2 "§27"
+grep -n 'entries.push(segment)' src/renderer/src/util/resolvePathCase.ts
+```
+
+Deployment links files 100 at a time, each resolving its directory casing through `resolvePathCase` (§22) against one readdir cache per cycle. When a folder didn't exist yet, the cache never learnt the name the first file created it under, so a later file spelling it differently (`meshes/LoadScreenArt` from one mod, `meshes/loadscreenart` from another, or both within SMIM) created a sibling. Found on Alex's Skyrim SE, 2026-12-10: nine such pairs in Data (`Textures`/`textures`, `meshes/Architecture`/`architecture`, `Seq`/`seq`, ...). They made the next update's external-change check look in the wrong sibling and offer "Links were deleted" for 35 files whose links were in the other one, and they held 1,058 unmanaged leftover copies, 30 of them older than the deployed mod's version. Re-created three of them on the very next deploy after a manual merge.
+
+`resolvePathCase` now pushes a name it didn't find into the cached listing, so every later file in the cycle adopts it, and keeps whichever listing reached the cache first when two resolutions read one directory concurrently. A missing directory is cached as empty. No-op on win32. Test: `LinkingDeployment.test.ts` "deploy into a single folder", which fails with `['LoadScreenArt', 'loadscreenart']` without the push.
+
+**On an install that already has the pairs:** purge, merge each pair into one folder (back up the lowercase side's files that collide, and any single-link copy at a path the manifest deploys under another casing), then deploy. The fix stops new pairs; it doesn't merge old ones.
+
+**On a merge:** any new code that resolves or creates deployment paths concurrently must share the cycle's `mReaddirCache`, or it can re-open this. Check with `rg 'recurse:\s*false' src/`: the only hit should be the win32 branch of `listDirectory`.
 
 ---
 

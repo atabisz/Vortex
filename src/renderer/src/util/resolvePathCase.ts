@@ -49,25 +49,31 @@ export async function resolvePathCase(
   let currentPath = rootDir;
 
   for (const segment of segments) {
-    let entries: string[];
-    try {
-      if (dirCache !== undefined && dirCache.has(currentPath)) {
-        entries = dirCache.get(currentPath)!;
-      } else {
-        entries = await fs.readdirAsync(currentPath);
-        if (dirCache !== undefined) {
-          dirCache.set(currentPath, entries);
-        }
+    let entries = dirCache?.get(currentPath);
+    if (entries === undefined) {
+      let listed: string[];
+      try {
+        listed = await fs.readdirAsync(currentPath);
+      } catch {
+        // Directory doesn't exist yet or readdir failed — it has no entries
+        // to match, so the original segment is kept for ensureDir to create.
+        listed = [];
       }
-
-      const lower = segment.toLowerCase();
-      const match = entries.find((e) => e.toLowerCase() === lower);
-      currentPath = path.join(currentPath, match !== undefined ? match : segment);
-    } catch {
-      // Directory doesn't exist yet or readdir failed — preserve original
-      // segment so ensureDir / link operations can create it later.
-      currentPath = path.join(currentPath, segment);
+      // another resolution sharing the cache may have listed this directory
+      // while we awaited; keep its entries, which include the names it chose
+      entries = dirCache?.get(currentPath) ?? listed;
+      dirCache?.set(currentPath, entries);
     }
+
+    const lower = segment.toLowerCase();
+    const match = entries.find((e) => e.toLowerCase() === lower);
+    if (match === undefined && dirCache !== undefined) {
+      // Deployment links many files concurrently against one cache. Record the
+      // name about to be created, so a later file spelling it in another case
+      // joins this folder instead of creating a sibling that differs only in case.
+      entries.push(segment);
+    }
+    currentPath = path.join(currentPath, match !== undefined ? match : segment);
   }
 
   return currentPath;

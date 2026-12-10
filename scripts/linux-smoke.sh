@@ -320,6 +320,14 @@ else
   probe "postLinkPurge lists one folder per call" FAIL "turbowalk's Linux fallback recurses: purge revisits folders 2^(depth-1) times (playbook §26)"
 fi
 
+# §27 — One deployment never creates two folders that differ only in case
+section 27 "Deployment keeps one casing per new folder"
+if grep -q 'entries.push(segment)' src/renderer/src/util/resolvePathCase.ts 2>/dev/null; then
+  probe "resolvePathCase records folders it is about to create" PASS
+else
+  probe "resolvePathCase records folders it is about to create" FAIL "concurrent links create LoadScreenArt beside loadscreenart (playbook §27)"
+fi
+
 # §14 — dart-sass not in beforePack deletion list
 section 14 "dart-sass survives beforePack"
 if grep -qE '^\s*"sass",' src/main/electron-builder.config.cjs 2>/dev/null; then
