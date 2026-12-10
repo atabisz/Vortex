@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import * as path from "path";
 
 import {
@@ -42,6 +42,35 @@ export interface IDeployment {
 // TODO: guess I need to pull this out of the linking activator as the deployment
 //   code needs to know about these files when merging archives
 export const BACKUP_TAG = ".vortex_backup";
+
+/** The two fields of a directory entry the post-purge cleanup reads. */
+type DirEntry = Pick<IEntry, "filePath" | "isDirectory">;
+
+/**
+ * Lists one directory, without descending into it. turbowalk's non-Windows fallback ignores
+ * `recurse: false` and returns the whole subtree, and the cleanup walk recurses into every
+ * directory it is handed, so a purge revisited each folder 2^(depth-1) times: about 99,000
+ * walks over a 2,000-folder Skyrim Data. Like turbowalk's lstat, a symlink to a directory
+ * doesn't count as one, so the walk never follows it.
+ */
+async function listDirectory(dirPath: string): Promise<DirEntry[]> {
+  if (process.platform === "win32") {
+    let entries: IEntry[] = [];
+    await turbowalk(
+      dirPath,
+      (batch) => {
+        entries = entries.concat(batch);
+      },
+      { recurse: false, skipHidden: false, skipLinks: false },
+    );
+    return entries;
+  }
+  const dirents = await readdir(dirPath, { withFileTypes: true });
+  return dirents.map((dirent) => ({
+    filePath: path.join(dirPath, dirent.name),
+    isDirectory: dirent.isDirectory(),
+  }));
+}
 
 async function isAbsent(filePath: string): Promise<boolean> {
   try {
@@ -890,26 +919,19 @@ abstract class LinkingActivator implements IDeploymentMethod {
     let empty = true;
     let queue = Promise.resolve();
 
-    let allEntries: IEntry[] = [];
+    let allEntries: DirEntry[] = [];
 
     const taggedForRemoval =
       directoryCleaning === "all"
         ? () => true
-        : (entries: IEntry[]) =>
+        : (entries: DirEntry[]) =>
             entries.find(
               (entry) => !entry.isDirectory && LinkingActivator.isTagName(entry.filePath),
             ) !== undefined;
 
-    return Promise.resolve(
-      turbowalk(
-        baseDir,
-        (entries) => {
-          allEntries = allEntries.concat(entries);
-        },
-        { recurse: false, skipHidden: false, skipLinks: false },
-      ),
-    )
-      .then(() => {
+    return Promise.resolve(listDirectory(baseDir))
+      .then((entries) => {
+        allEntries = entries;
         doRemove = doRemove || taggedForRemoval(allEntries);
 
         const dirs = allEntries.filter((entry) => entry.isDirectory);

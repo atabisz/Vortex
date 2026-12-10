@@ -530,6 +530,21 @@ Upstream code, fixed on the fork; upstream has no VR handling in `health_check/`
 
 ---
 
+## §26 Purge cleanup lists one folder at a time
+
+```bash
+bash scripts/linux-smoke.sh | grep -A2 "§26"
+grep -n 'listDirectory(baseDir)' src/renderer/src/extensions/mod_management/LinkingDeployment.ts
+```
+
+After a purge, and after a deploy that removed files, `postLinkPurge` walks the deployment folder to restore `.vortex_backup` files and remove emptied, tagged folders. It asked `turbowalk` for one folder (`recurse: false`) and recursed into each subfolder itself. On Windows `turbowalk` is native and honours that. Its non-Windows fallback (`walk.js`) ignores every option and returns the whole subtree, so each call took every folder below it for a direct child and recursed into it again: each folder was visited 2^(depth-1) times. Found on Alex's Skyrim SE, 2026-12-10: a purge took about 3 minutes, with the `enb` stage (no links to remove) taking 79 s alone. A model of the real tree (2,023 folders, 9 deep) gives 98,991 cleanup calls and 1.26 M `lstat`s per game-root walk, against 2,023 calls and about 17 k for a correct one; the game-root and Data stages ran twice as long as each other, as the model predicts.
+
+`listDirectory` in `LinkingDeployment.ts` keeps `turbowalk` on win32 and uses `readdir(..., { withFileTypes: true })` elsewhere. A symlinked folder still isn't a directory, as with the fallback's `lstat`, so the walk never follows one. Test: `LinkingDeployment.test.ts` "visits each game folder once", mutation-checked (forcing the `turbowalk` branch fails it).
+
+**On a merge:** any new caller that passes `recurse: false`, `skipHidden` or `skipLinks` to `turbowalk` gets none of them on Linux. Check with `rg 'recurse:\s*false' src/`: the only hit should be the win32 branch of `listDirectory`.
+
+---
+
 ## What we've learned the hard way
 
 These are the non-obvious things that cost real time during the 2026-05-08 merge, written down so they don't cost the same time twice.

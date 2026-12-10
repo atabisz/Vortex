@@ -310,6 +310,16 @@ else
   probe "modRequirementsCheck skips VR-only requirements in both loops" FAIL "$n/2 — its fix would install SKSEVR/VR plugins on Skyrim SE (playbook §25)"
 fi
 
+# §26 — Purge cleanup lists one folder at a time
+section 26 "Purge cleanup lists one folder at a time"
+LD=src/renderer/src/extensions/mod_management/LinkingDeployment.ts
+if grep -q 'Promise.resolve(listDirectory(baseDir))' "$LD" 2>/dev/null \
+  && grep -q 'readdir(dirPath, { withFileTypes: true })' "$LD" 2>/dev/null; then
+  probe "postLinkPurge lists one folder per call" PASS
+else
+  probe "postLinkPurge lists one folder per call" FAIL "turbowalk's Linux fallback recurses: purge revisits folders 2^(depth-1) times (playbook §26)"
+fi
+
 # §14 — dart-sass not in beforePack deletion list
 section 14 "dart-sass survives beforePack"
 if grep -qE '^\s*"sass",' src/main/electron-builder.config.cjs 2>/dev/null; then

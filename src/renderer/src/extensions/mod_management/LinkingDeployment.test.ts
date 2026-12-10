@@ -1,6 +1,7 @@
 import * as nodeFs from "node:fs";
+import * as path from "node:path";
 
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 
 import { makeDeployedFile } from "../../test-utils/builders";
 import { test } from "../../test-utils/deploymentTest";
@@ -122,5 +123,30 @@ test("removes the folders a deployment emptied before the deployment completes",
   await h.method.prepare(h.gameDir, true, h.manifest(), h.normalize);
   await h.method.finalize("skyrimse", h.gameDir, h.stagingDir);
 
+  expect(nodeFs.existsSync(h.inGame("SKSE"))).toBe(false);
+});
+
+test("the purge cleanup visits each game folder once, however deep the tree", async ({
+  makeDeployment,
+}) => {
+  const deep = "meshes/a/b/c/d/e/f/g/deep.nif";
+  const h = makeDeployment({
+    files: { [deep]: "mesh", "SKSE/Plugins/po3_Tweaks.ini": "[General]" },
+  });
+  await h.deploy();
+  const folders = new Set([h.gameDir]);
+  for (const relPath of [deep, "SKSE/Plugins/po3_Tweaks.ini"]) {
+    for (let dir = path.dirname(relPath); dir !== "."; dir = path.dirname(dir)) {
+      folders.add(h.inGame(dir));
+    }
+  }
+  const visits = vi.spyOn(h.method as unknown as { postLinkPurge: () => unknown }, "postLinkPurge");
+
+  await h.method.purge(h.stagingDir, h.gameDir, "skyrimse");
+
+  // a walk that descends past the folder it lists revisits each folder 2^(depth-1) times
+  const visited = visits.mock.calls.map(([dir]) => dir as unknown as string);
+  expect(visited.sort()).toEqual([...folders].sort());
+  expect(nodeFs.existsSync(h.inGame("meshes"))).toBe(false);
   expect(nodeFs.existsSync(h.inGame("SKSE"))).toBe(false);
 });
