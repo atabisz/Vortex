@@ -515,6 +515,21 @@ The check now lives in `util/requirementExists.ts` and resolves the path through
 
 ---
 
+## §25 Mod-requirements Health Check skips VR-only requirements (fork delta, not Linux-specific)
+
+```bash
+bash scripts/linux-smoke.sh | grep -A2 "§25"
+grep -n 'isVrOnlyRequirement' src/renderer/src/extensions/health_check/checks/modRequirementsCheck.ts
+```
+
+Upstream code, fixed on the fork; upstream has no VR handling in `health_check/` as of the 2026-12-10 fetch. Skyrim VR mods live on the Skyrim Special Edition Nexus page (game 1704), so a mod built for both editions lists both editions' dependencies as Nexus requirements, side by side, with the VR ones marked only in free-text notes ("For VR only"). `check-nexus-mod-requirements` took every one as missing, and its one-click fix installed them. Found on Alex's Skyrim SE, 2026-12-10: the fix installed SKSEVR, Base Object Swapper VR, powerofthree's Tweaks VR and VR Address Library. The VR DLLs replaced `po3_BaseObjectSwapper.dll` and `po3_Tweaks.dll` in `Data/SKSE/Plugins`, and SKSEVR put 85 Papyrus scripts and a `sksevr_2_00_12/` tree into `Data/`. The requirements came from No Grass In Objects, Lightened Skyrim, Inventory Interface Information Injector, Papyrus Tweaks NG, MergeMapper and NPC AI Process Position Fix.
+
+`utils/modRequirements/vrRequirements.ts` (`isVrOnlyRequirement`) skips a requirement whose mod name has "VR" as a word and names no flat edition (SE/SSE/AE/Special Edition/Anniversary/LE), only when the managed game is `skyrimse` or `fallout4`. The notes are deliberately not used: authors write "For VR, use ..." against flat-edition requirements too. Both loops in `checkModRequirements` call it (the file-list prefetch and the listing). Tests: `vrRequirements.test.ts` (names verbatim from Nexus) and `checks/modRequirementsCheck.vr.test.ts`, which runs the whole check over Lightened Skyrim's real requirement list, mutation-checked (both VR mods come back with the skip disabled).
+
+**On a merge:** if upstream rewrites `modRequirementsCheck.ts`, carry the two `isVrOnlyRequirement` calls into the new loops. If upstream adds its own VR/edition filter, drop ours in favour of it and retire this section. To clean up an install that took the bad fix, remove the four VR mods in Vortex (keep archives), deploy, and check `po3_*.dll` against the SE staging copies by inode.
+
+---
+
 ## What we've learned the hard way
 
 These are the non-obvious things that cost real time during the 2026-05-08 merge, written down so they don't cost the same time twice.

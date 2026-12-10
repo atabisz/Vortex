@@ -301,6 +301,15 @@ else
   probe "testRulesUnfulfilled resolves requirement casing" FAIL "SKSE/Plugins/x.dll reported missing beside skse/plugins/x.dll (playbook §24)"
 fi
 
+# §25 — Mod-requirements Health Check skips VR-only requirements (fork delta)
+section 25 "Health Check skips VR-only requirements"
+n=$(count_hits 'isVrOnlyRequirement\(req\.modName, activeGameId\)' src/renderer/src/extensions/health_check/checks/modRequirementsCheck.ts)
+if [[ "$n" -ge 2 ]]; then
+  probe "modRequirementsCheck skips VR-only requirements in both loops" PASS
+else
+  probe "modRequirementsCheck skips VR-only requirements in both loops" FAIL "$n/2 — its fix would install SKSEVR/VR plugins on Skyrim SE (playbook §25)"
+fi
+
 # §14 — dart-sass not in beforePack deletion list
 section 14 "dart-sass survives beforePack"
 if grep -qE '^\s*"sass",' src/main/electron-builder.config.cjs 2>/dev/null; then

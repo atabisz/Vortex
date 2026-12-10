@@ -3,10 +3,16 @@ import type { IModRequirements } from "@nexusmods/nexus-api";
  * Mod Requirements Health Check
  * Validates that all Nexus mod requirements are satisfied
  */
-import { NexusGameId, getErrorMessageOrDefault, unknownToError } from "@vortex/shared";
+import {
+  NexusGameId,
+  VortexGameId,
+  getErrorMessageOrDefault,
+  unknownToError,
+} from "@vortex/shared";
 
 import { getGame } from "@/extensions/gamemode_management/util/getGame";
 import { getModFilesWithCache } from "@/extensions/health_check/utils/modRequirements/modFiles";
+import { isVrOnlyRequirement } from "@/extensions/health_check/utils/modRequirements/vrRequirements";
 import { chunked, resolveCached } from "@/extensions/health_check/utils/shared/batchCache";
 import {
   collectionManagedTags,
@@ -263,6 +269,7 @@ export async function checkModRequirements(
     }
 
     const mods = state.persistent.mods[gameId] ?? {};
+    const activeGameId = VortexGameId(gameId);
 
     // makeModUID needs the nexus games list to map a game domain to its numeric id;
     // ensure it is loaded before building any UIDs (GH#22466).
@@ -338,7 +345,7 @@ export async function checkModRequirements(
         continue;
       }
       for (const req of requirementsMap[requiringUid]?.nexusRequirements?.nodes ?? []) {
-        if (req.externalRequirement) {
+        if (req.externalRequirement || isVrOnlyRequirement(req.modName, activeGameId)) {
           continue;
         }
         const target = resolveRequirementTarget(req, sourceGameId);
@@ -453,6 +460,13 @@ export async function checkModRequirements(
           // commit 015dfa493) to re-enable the "External mod install" listing + detail
           // UI, which is left in place for that.
           if (req.externalRequirement) {
+            continue;
+          }
+
+          // A mod made for both editions lists its VR dependencies too; offering those
+          // installs SKSEVR and VR plugin builds over the flat edition's (see
+          // isVrOnlyRequirement).
+          if (isVrOnlyRequirement(req.modName, activeGameId)) {
             continue;
           }
 
