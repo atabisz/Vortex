@@ -500,6 +500,21 @@ Probe a prefix for case duplicates with `find "<pfx>/drive_c/users/steamuser/App
 
 ---
 
+## §24 LOOT requirement checks ignore case
+
+```bash
+bash scripts/linux-smoke.sh | grep -A2 "§24"
+grep -n 'resolvePathCase(dataPath, id)' src/renderer/src/extensions/gamebryo_plugin_management/util/requirementExists.ts
+```
+
+The "Plugin dependencies unfulfilled" check (`testRulesUnfulfilled` in `gamebryo_plugin_management/index.ts`) takes each file a plugin's LOOT metadata requires or rules out and looks for it under the data directory. It used `fs.statAsync(path.resolve(dataPath, id))`, which is case-sensitive on ext4. The masterlist spells paths as the mod author did (`SKSE/Plugins/ConsoleUtilSSE.dll`), but deployment reuses whatever casing is already on disk (§22, `resolvePathCase`). So once one mod ships `skse/plugins/` in lowercase (MfgFix, Moons And Stars, Zero Bounty Hostility Fix), every later SKSE DLL lands there. Found on Alex's Skyrim SE, 2026-12-10: "Check failed — UOSC.esl requires ConsoleUtilSSE NG / Papyrus Extender", with both DLLs deployed and loading in-game (their SKSE logs were written that session). The game resolves case through Proton, so only Vortex's check was wrong.
+
+The check now lives in `util/requirementExists.ts` and resolves the path through `resolvePathCase` before `stat`. That is a no-op on win32, so Windows is unchanged. It covers incompatibilities too: an incompatible file deployed in a different casing was going unreported. Plugins (`.esp/.esl/.esm`) still count only when enabled. Test: `util/requirementExists.test.ts`, mutation-checked (the mixed-case test goes red against the old `path.resolve` stat).
+
+**On a merge:** any other site that checks a LOOT- or metadata-named file with a literal path join needs the same `resolvePathCase` treatment.
+
+---
+
 ## What we've learned the hard way
 
 These are the non-obvious things that cost real time during the 2026-05-08 merge, written down so they don't cost the same time twice.

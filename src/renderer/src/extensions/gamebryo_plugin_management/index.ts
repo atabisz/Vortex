@@ -83,6 +83,7 @@ import PluginHistory from "./util/PluginHistory";
 import { makeSetPluginLight } from "./util/pluginLight";
 import PluginPersistor from "./util/PluginPersistor";
 import { copyIgnoringMissing, swapUserlistForProfile, userlistPaths } from "./util/profileUserlist";
+import { requirementExists } from "./util/requirementExists";
 import { pluginLink, showPluginCallbacks } from "./util/showPlugin";
 import { SpanAttribute } from "./util/spanAttributes";
 import { makeUpdatePluginList } from "./util/updatePluginList";
@@ -984,12 +985,7 @@ function testRulesUnfulfilled(api: IExtensionApi): Bluebird<ITestResult> {
 
   const dataPath = gameDataPath(gameMode);
   const exists = (id: string): Bluebird<boolean> =>
-    [".esp", ".esl", ".esm"].includes(path.extname(id))
-      ? Bluebird.resolve(pluginsSet.has(id))
-      : fs
-          .statAsync(path.resolve(dataPath, id))
-          .then(() => true)
-          .catch((err) => false);
+    Bluebird.resolve(requirementExists(dataPath, id, pluginsSet));
 
   return Bluebird.map(Object.keys(reqCheck), (reqId) =>
     exists(reqId).then((existsRes) => {

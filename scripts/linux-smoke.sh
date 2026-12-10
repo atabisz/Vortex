@@ -291,6 +291,16 @@ for spec in "src/renderer/src/extensions/gamebryo_plugin_management/util/PluginP
   fi
 done
 
+# §24 — LOOT requirement checks find files whatever their casing
+section 24 "LOOT requirement checks ignore case"
+GBPM=src/renderer/src/extensions/gamebryo_plugin_management
+if grep -q 'resolvePathCase(dataPath, id)' "$GBPM/util/requirementExists.ts" 2>/dev/null \
+  && grep -q 'requirementExists(dataPath, id, pluginsSet)' "$GBPM/index.ts" 2>/dev/null; then
+  probe "testRulesUnfulfilled resolves requirement casing" PASS
+else
+  probe "testRulesUnfulfilled resolves requirement casing" FAIL "SKSE/Plugins/x.dll reported missing beside skse/plugins/x.dll (playbook §24)"
+fi
+
 # §14 — dart-sass not in beforePack deletion list
 section 14 "dart-sass survives beforePack"
 if grep -qE '^\s*"sass",' src/main/electron-builder.config.cjs 2>/dev/null; then
